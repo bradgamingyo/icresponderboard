@@ -8,7 +8,7 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["messages", "Messages"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
 const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
 
 let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
@@ -182,6 +182,7 @@ async function load() {
     loadError = "";
     if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
     if (notifSeen === null) setTimeout(pollNotifs, 0);
+    if (dmSeen === null) setTimeout(pollDMs, 0);
   } catch (e) {
     loadError = "The board couldn't load. Check your connection and tap Refresh.";
   }
@@ -281,8 +282,8 @@ async function pollChat() {
   } catch (e) {}
 }
 (function chatLoop() {
-  const wait = tab() === "chat" ? 5000 : 20000;
-  setTimeout(() => { (document.visibilityState === "visible" ? Promise.all([pollChat(), pollNotifs()]) : Promise.resolve()).finally(chatLoop); }, wait);
+  const wait = tab() === "chat" || tab() === "messages" ? 5000 : 20000;
+  setTimeout(() => { (document.visibilityState === "visible" ? Promise.all([pollChat(), pollNotifs(), pollDMs()]) : Promise.resolve()).finally(chatLoop); }, wait);
 })();
 const SUG_CATS = ["Equipment & trucks", "Safety", "Scheduling", "Training", "Morale & recognition", "Other"];
 const SUG_STATUS = ["New", "Under review", "Planned", "Done", "Not planned"];
@@ -390,6 +391,102 @@ function viewAttSup() {
   <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o) => { const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
+}
+/* ---------- direct messages ---------- */
+const DM = "DirectMessages";
+let DMS = [], dmWith = "", dmSeen = null;
+function canonKey(k) {
+  const i = k.indexOf(":"), t = k.slice(0, i), id = k.slice(i + 1);
+  if (t === "op") { const o = op(id); const su = o && o.email && S.sups.find((x) => x.email === o.email); return su ? "sup:" + su.id : k; }
+  if (t === "email") { const su = S.sups.find((x) => x.email === id); if (su) return "sup:" + su.id; const o = S.ops.find((x) => x.email === id); return o ? "op:" + o.id : k; }
+  return k;
+}
+function meKey() { const su = mySup(), o = myOp(); return su ? "sup:" + su.id : o ? "op:" + o.id : (ME ? "email:" + ME.email : ""); }
+function keyName(k) {
+  const i = k.indexOf(":"), t = k.slice(0, i), id = k.slice(i + 1);
+  if (t === "op") return opName(id);
+  if (t === "sup") return (S.sups.find((x) => x.id === id) || {}).name || "(removed)";
+  const p = [...S.sups, ...S.ops].find((x) => x.email === id);
+  return p ? p.name : id;
+}
+function dmPeople() {
+  const out = [], seen = new Set(), mine = new Set(myKeys().map(canonKey));
+  S.sups.forEach((o) => { out.push({ key: "sup:" + o.id, name: o.name, sub: "Supervisor" }); if (o.email) seen.add(o.email); });
+  S.ops.forEach((o) => { if (o.email && seen.has(o.email)) return; out.push({ key: "op:" + o.id, name: o.name, sub: [o.zone, o.shift].filter(Boolean).join(" · ") }); if (o.email) seen.add(o.email); });
+  adminEmails().forEach((e) => { if (!seen.has(e)) out.push({ key: "email:" + e, name: e, sub: "Admin" }); });
+  return out.filter((p) => !mine.has(p.key)).sort((a, b) => a.name.localeCompare(b.name));
+}
+const dmMineSet = () => new Set(myKeys());
+const dmPartner = (m, mine) => canonKey(mine.has(m.from) ? m.to : m.from);
+const unreadDM = () => { const mine = dmMineSet(); return DMS.filter((m) => !m.read && !mine.has(m.from)).length; };
+function dmBadge() { const n = unreadDM(); return `<span class="cbadge" data-dmbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span>`; }
+function updateDMBadges() { const n = unreadDM(); document.querySelectorAll("[data-dmbadge]").forEach((el) => { el.hidden = !n; el.textContent = n > 99 ? "99+" : String(n); }); }
+function dmConvos() {
+  const mine = dmMineSet(), g = {};
+  DMS.forEach((m) => { const p = dmPartner(m, mine); const c = g[p] = g[p] || { partner: p, last: null, unread: 0 }; c.last = m; if (!m.read && !mine.has(m.from)) c.unread++; });
+  return Object.values(g).sort((a, b) => String(b.last.at).localeCompare(String(a.last.at)));
+}
+function markDMRead(partner) {
+  const mine = dmMineSet();
+  DMS.filter((m) => !m.read && !mine.has(m.from) && canonKey(m.from) === partner).forEach((m) => { m.read = true; patchItemFields(DM, m.id, { read: true }).catch(() => {}); });
+  updateDMBadges();
+}
+function dmThreadHtml() {
+  const mine = dmMineSet();
+  const list = DMS.filter((m) => dmPartner(m, mine) === dmWith);
+  return list.length ? list.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${esc(mine.has(m.from) ? "You" : keyName(m.from))}</strong><span>${esc(fmtAt(m.at))}</span>${mine.has(m.from) && m.read ? '<span class="small">Seen</span>' : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hello!</p>';
+}
+function dmListHtml() {
+  const mine = dmMineSet(), cs = dmConvos();
+  return cs.length ? `<ul class="list dm-list">${cs.map((c) => `<li class="${c.unread ? "unread" : ""}"><button type="button" class="dm-open" data-act="dm-open" data-k="${esc(c.partner)}"><strong>${esc(keyName(c.partner))}</strong>${c.unread ? `<span class="cbadge">${c.unread}</span>` : ""}<span class="small dm-snip">${esc(mine.has(c.last.from) ? "You: " : "")}${esc(c.last.text.slice(0, 80))}</span><span class="small">${esc(fmtAt(c.last.at))}</span></button></li>`).join("")}</ul>` : '<p class="small">No conversations yet. Start one below.</p>';
+}
+function viewMessages() {
+  if (dmWith) {
+    return `<section><div class="row" style="margin:0 0 12px"><button class="ghost" data-act="dm-back">← All messages</button></div><h2>${esc(keyName(dmWith))}</h2>
+    <div class="card"><div class="msgs" id="dm-msgs">${dmThreadHtml()}</div>
+    <form data-form="dm" class="chatform"><label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
+  }
+  const people = dmPeople();
+  return `<section><h2>Messages</h2><p class="lead">Private messages between drivers, supervisors and the program lead. New messages show up on their own, and you get a heads-up anywhere on the board.</p>
+  <div class="two"><div class="card"><h3>Conversations</h3><div id="dm-list">${dmListHtml()}</div></div>
+  <div class="card"><h3>New message</h3><form data-form="dm-new"><label>To<select name="to" required><option value="">Choose a person</option>${people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.sub ? " (" + esc(p.sub) + ")" : ""}</option>`).join("")}</select></label><label>Message<textarea name="text" required rows="3"></textarea></label><button class="pri">Send</button></form></div></div></section>`;
+}
+function dmToast(m, count) {
+  let w = document.getElementById("chat-toast");
+  if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
+  const who = keyName(m.from), text = m.text.length > 90 ? m.text.slice(0, 90) + "…" : m.text;
+  w.innerHTML = `<a href="/index.html#messages" class="ct-link"><span class="ct-ic" aria-hidden="true">✉️</span><span><strong>${count > 1 ? count + " new messages" : "Message from " + esc(who)}</strong><span class="ct-text">${esc(text)}</span></span></a><button type="button" class="ct-x" aria-label="Dismiss">✕</button>`;
+  w.hidden = false;
+  w.querySelector(".ct-x").onclick = () => { w.hidden = true; };
+  w.querySelector(".ct-link").onclick = () => { w.hidden = true; if (count === 1) { dmWith = canonKey(m.from); if (MODE === "main" && tab() === "messages") render(); } };
+  clearTimeout(chatToast.t);
+  chatToast.t = setTimeout(() => { w.hidden = true; }, 9000);
+}
+async function pollDMs() {
+  if (AUTH !== "ok" || !S || !ME) return;
+  const keys = myKeys();
+  if (!keys.length) return;
+  try {
+    const q = (field) => queryItems(DM, { filters: [{ field, op: "in", value: keys }], sort: [{ field: "sentAt", direction: "desc" }], limit: 200 });
+    const [a, b] = await Promise.all([q("toKey"), q("fromKey")]);
+    const map = new Map();
+    [...a.items, ...b.items].forEach((r) => map.set(r._id, { id: r._id, from: r.fromKey || "", to: r.toKey || "", text: r.text || "", at: r.sentAt || "", read: !!r.read }));
+    const list = [...map.values()].sort((x, y) => String(x.at).localeCompare(String(y.at)));
+    const mine = new Set(keys);
+    const fresh = dmSeen ? list.filter((m) => !dmSeen.has(m.id) && !mine.has(m.from)) : [];
+    const sig = (l) => l.map((m) => m.id + (m.read ? 1 : 0)).join(",");
+    const changed = sig(list) !== sig(DMS);
+    DMS = list; dmSeen = new Set(list.map((m) => m.id));
+    if (MODE === "main" && tab() === "messages") {
+      if (dmWith && document.visibilityState === "visible") markDMRead(dmWith);
+      if (changed) {
+        const t = document.getElementById("dm-msgs"), l = document.getElementById("dm-list");
+        if (t) { const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 80; t.innerHTML = dmThreadHtml(); if (atBottom) t.scrollTop = t.scrollHeight; }
+        if (l) l.innerHTML = dmListHtml();
+      }
+    } else if (fresh.length) dmToast(fresh[fresh.length - 1], fresh.length);
+    updateDMBadges();
+  } catch (_) {}
 }
 /* ---------- notifications ---------- */
 const NOTIF = "Notifications";
@@ -909,13 +1006,14 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
-  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${notifBell()}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
-  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
+  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<a class="refresh navlink bell" href="/index.html#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
+  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "messages" ? dmBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
   if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
   if (S) updateChatBadges();
+  if (t === "messages") { const el = document.getElementById("dm-msgs"); if (el) el.scrollTop = el.scrollHeight; }
 }
 function setStatus(s) { status = s ? "· " + s : ""; const el = document.getElementById("status"); if (el) el.textContent = status; }
 
@@ -930,6 +1028,8 @@ root.addEventListener("click", (e) => {
   if (a === "mprev") return setM(shift(M, -1));
   if (a === "mnext") return setM(shift(M, 1));
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
+  if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
+  if (a === "dm-back") { dmWith = ""; return render(); }
   if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) pollNotifs(); return; }
   if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
@@ -1262,6 +1362,15 @@ root.addEventListener("submit", (e) => {
     if (score !== null) row.score = score;
     return save(async () => { const it = await insertItem(C.resp, row); s.resp.push({ id: it._id, op: row.operatorId, text: row.response, score, shout: false, judge: row.judgedBy }); }, "Response added");
   }
+  if (kind === "dm" || kind === "dm-new") {
+    pendingPop = null;
+    const to = kind === "dm" ? dmWith : g("to"), text = g("text");
+    if (!to || !text) return;
+    const from = meKey();
+    if (!from) { setStatus("Set up your profile first"); return; }
+    const row = { convo: [from, to].sort().join("|"), fromKey: from, toKey: to, fromName: myName() || ME.email, toName: keyName(to), text, sentAt: new Date().toISOString(), read: false };
+    return save(async () => { const it = await insertItem(DM, row); DMS.push({ id: it._id, from, to, text, at: row.sentAt, read: false }); dmSeen && dmSeen.add(it._id); dmWith = canonKey(to); }, "Sent");
+  }
   if (kind === "kudo") {
     if (!g("from") || !g("to") || !g("text")) return;
     const row = { fromName: g("from"), toName: g("to"), message: g("text"), postedAt: new Date().toISOString() };
@@ -1367,7 +1476,7 @@ window.addEventListener("pointercancel", () => { drag = null; });
 root.addEventListener("input", (e) => { if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value; });
 root.addEventListener("click", (e) => { const l = e.target.closest("[data-notif-id]"); if (l) { markNotifs([l.dataset.notifId]); notifOpen = false; } }, true);
 window.addEventListener("hashchange"
-, () => { openScript = null; tabMenu = false; notifOpen = false; render(); window.scrollTo(0, 0); });
+, () => { openScript = null; tabMenu = false; notifOpen = false; if (tab() !== "messages") dmWith = ""; render(); window.scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S && !busy) load(); });
 const ME_KEY = "imap-me";
 function cachedMe() { try { const m = JSON.parse(localStorage.getItem(ME_KEY) || "null"); return m && m.email && m.work ? m : null; } catch (_) { return null; } }
