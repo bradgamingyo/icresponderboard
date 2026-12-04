@@ -230,23 +230,58 @@ function viewChat() {
   const me = chatName();
   const names = S.sups.map((s) => s.name);
   if (isAdmin()) names.push("Program lead");
-  return `<section><h2>Supervisor Chat</h2><p class="lead">A place for supervisors to talk through nominations, winners and anything else about the program. New messages show up on their own while this tab is open.</p>
+  return `<section><h2>Supervisor Chat</h2><p class="lead">A place for supervisors to talk through nominations, winners and anything else about the program. New messages show up here on their own, and you get a heads-up with an unread count anywhere else on the board.</p>
   <div class="row" style="margin:-10px 0 18px"><button class="ghost" data-act="chat-refresh">Check for new messages</button></div>
   <div class="card"><div class="msgs" id="msgs">${msgsHtml()}</div>
   <form data-form="chat" class="chatform"><input type="hidden" name="author" value="${esc(myName())}"><p class="small signed-as">Posting as <strong>${esc(myName())}</strong></p>
   <label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
 }
+const SEEN_KEY = "imap-chat-seen";
+function chatSeen() { try { return localStorage.getItem(SEEN_KEY) || ""; } catch (_) { return ""; } }
+function markChatSeen() { const last = S && S.chat[S.chat.length - 1]; if (!last) return; try { if (String(last.at) > chatSeen()) localStorage.setItem(SEEN_KEY, String(last.at)); } catch (_) {} }
+function unreadChat() { if (!S || !supOk()) return 0; const seen = chatSeen(), me = chatName(); return S.chat.filter((m) => m.author !== me && String(m.at) > seen).length; }
+function chatBadge() { const n = unreadChat(); return `<span class="cbadge" data-chatbadge aria-label="${n} unread"${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span>`; }
+function updateChatBadges() {
+  const n = unreadChat();
+  document.querySelectorAll("[data-chatbadge]").forEach((el) => { el.hidden = !n; el.textContent = n > 99 ? "99+" : String(n); el.setAttribute("aria-label", n + " unread"); });
+  document.title = document.title.replace(/^\(\d+\+?\) /, "");
+  if (n) document.title = `(${n > 99 ? "99+" : n}) ` + document.title;
+}
+function chatToast(m, count) {
+  let w = document.getElementById("chat-toast");
+  if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
+  const href = MODE === "sup" ? "#chat" : "/supervisor.html#chat";
+  const text = m.text.length > 90 ? m.text.slice(0, 90) + "…" : m.text;
+  w.innerHTML = `<a href="${href}" class="ct-link"><span class="ct-ic" aria-hidden="true">💬</span><span><strong>${count > 1 ? count + " new messages" : "New message from " + esc(m.author)}</strong><span class="ct-text">${esc(text)}</span></span></a><button type="button" class="ct-x" aria-label="Dismiss">✕</button>`;
+  w.hidden = false;
+  w.querySelector(".ct-x").onclick = () => { w.hidden = true; };
+  w.querySelector(".ct-link").onclick = () => { w.hidden = true; };
+  clearTimeout(chatToast.t);
+  chatToast.t = setTimeout(() => { w.hidden = true; }, 9000);
+}
 async function pollChat() {
-  if (tab() !== "chat" || !supOk() || busy) return;
+  if (!S || !supOk() || busy || AUTH !== "ok") return;
   try {
     const rows = chatRows(await all(C.chat));
+    if (!chatSeen()) { S.chat = rows; markChatSeen(); return; }
     if (rows.length === S.chat.length && (rows[rows.length - 1] || {}).id === (S.chat[S.chat.length - 1] || {}).id) return;
+    const known = new Set(S.chat.map((m) => m.id)), me = chatName();
+    const fresh = rows.filter((m) => !known.has(m.id) && m.author !== me);
     S.chat = rows;
-    const el = document.getElementById("msgs");
-    if (el) { el.innerHTML = msgsHtml(); el.scrollTop = el.scrollHeight; }
+    const el = tab() === "chat" ? document.getElementById("msgs") : null;
+    if (el) {
+      const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      el.innerHTML = msgsHtml();
+      if (atBottom || !fresh.length) el.scrollTop = el.scrollHeight;
+      if (document.visibilityState === "visible") markChatSeen();
+    } else if (fresh.length) chatToast(fresh[fresh.length - 1], fresh.length);
+    updateChatBadges();
   } catch (e) {}
 }
-setInterval(() => { if (document.visibilityState === "visible") pollChat(); }, 15000);
+(function chatLoop() {
+  const wait = tab() === "chat" ? 5000 : 20000;
+  setTimeout(() => { (document.visibilityState === "visible" ? pollChat() : Promise.resolve()).finally(chatLoop); }, wait);
+})();
 const SUG_CATS = ["Equipment & trucks", "Safety", "Scheduling", "Training", "Morale & recognition", "Other"];
 const SUG_STATUS = ["New", "Under review", "Planned", "Done", "Not planned"];
 function viewSuggest() {
@@ -736,6 +771,7 @@ function viewStandings() {
 function render() {
   if (AUTH !== "ok") { root.innerHTML = viewAuth(); return; }
   const t = tab();
+  if (S && supOk() && (t === "chat" || !chatSeen())) markChatSeen();
   let body;
   if (!S) body = loadError ? `<div class="card empty"><p>${esc(loadError)}</p><button class="pri" data-act="refresh">Try again</button></div>` : '<div class="card empty"><p>Loading the board…</p></div>';
   else if (notInvited()) body = viewNotInvited();
@@ -744,10 +780,11 @@ function render() {
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
   else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
-  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
-  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`}</header><div class="chev"></div>
+  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
+  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : ""}</a>`).join("")}</nav>`}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
   if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
+  if (S) updateChatBadges();
 }
 function setStatus(s) { status = s ? "· " + s : ""; const el = document.getElementById("status"); if (el) el.textContent = status; }
 
