@@ -23,7 +23,7 @@ function adminEmails() { const l = emailList(S && S.settings.adminEmails); retur
 const isAdmin = () => MODE !== "main" && !!S && !!ME && AUTH === "ok" && adminEmails().includes(ME.email);
 const supOk = () => !!S && !!ME && AUTH === "ok" && (adminEmails().includes(ME.email) || S.sups.some((o) => o.email && o.email === ME.email));
 const canAdmin = () => !!S && !!ME && AUTH === "ok" && adminEmails().includes(ME.email);
-let editingProfile = false, profileNote = "";
+let editingProfile = false, profileNote = "", tabMenu = false;
 const low = (x) => String(x || "").trim().toLowerCase();
 function myOp() { return ME && S ? S.ops.find((o) => o.email && o.email === ME.email) || null : null; }
 function mySup() { return ME && S ? S.sups.find((o) => o.email && o.email === ME.email) || null : null; }
@@ -745,7 +745,7 @@ function render() {
   else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
-  <nav class="tabs" aria-label="Programs">${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? "" : TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav></header><div class="chev"></div>
+  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
   if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
 }
@@ -761,6 +761,7 @@ root.addEventListener("click", (e) => {
   const setM = (m) => { M = m; try { sessionStorage.setItem("imap-month", M); } catch (_) {} openScript = null; render(); };
   if (a === "mprev") return setM(shift(M, -1));
   if (a === "mnext") return setM(shift(M, 1));
+  if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
   if (!S) return;
   if (a === "admin") { showAdmin = !showAdmin; return render(); }
@@ -1165,7 +1166,7 @@ window.addEventListener("pointerup", () => { drag = null; });
 window.addEventListener("pointercancel", () => { drag = null; });
 root.addEventListener("input", (e) => { if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value; });
 window.addEventListener("hashchange"
-, () => { openScript = null; render(); });
+, () => { openScript = null; tabMenu = false; render(); window.scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S && !busy) load(); });
 const ME_KEY = "imap-me";
 function cachedMe() { try { const m = JSON.parse(localStorage.getItem(ME_KEY) || "null"); return m && m.email && m.work ? m : null; } catch (_) { return null; } }

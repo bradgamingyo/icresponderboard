@@ -156,3 +156,12 @@ label.check input { width: auto; margin: 0; }
 /* Visible reCAPTCHA checkbox */
 .cap-box { margin: 14px 0 4px; min-height: 78px; }
 @media (max-width: 360px) { .cap-box { transform: scale(.88); transform-origin: 0 0; } }
+.tabmenu{display:none}
+@media(max-width:700px){
+.tabmenu{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin:12px 0 12px;min-height:48px;padding:0 16px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.1);color:#fff;font:inherit;font-weight:700;font-size:16px;text-align:left;cursor:pointer}
+.tabmenu .tm-ic{font-size:20px;line-height:1}
+.tabs{display:none}
+.tabs.open{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px;overflow:visible}
+.tabs.open a{flex:initial;white-space:normal;display:flex;align-items:center;min-height:48px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.1);line-height:1.2}
+.tabs.open a[aria-current]{background:var(--bg);color:var(--ink)}
+}
