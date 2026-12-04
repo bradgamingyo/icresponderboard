@@ -363,8 +363,8 @@ function attTeams(m) {
   return Object.entries(g).filter(([, list]) => list.length > 1 && list.every((o) => { const r = attRec(o.id, m); return r && r.status === "clean"; })).map(([k]) => k);
 }
 function attRewardsCard() {
-  return `<div class="card how"><h3>Levels and rewards</h3><ul class="list att-levels">${ATT_REWARDS.map(([lv, need, reward]) => `<li><div><span class="att-badge att-${lv.toLowerCase()}">${lv}</span> <strong>${esc(need)}</strong><div class="small">${esc(reward)}</div></div></li>`).join("")}</ul>
-  <p class="small" style="margin-top:12px">A clean month means no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies don't break a streak. Each clean month also adds ${S.settings.points.att || 0} point${(S.settings.points.att || 0) === 1 ? "" : "s"} to the yearly standings. Once a year, a supervisor can use a streak saver so one rough month doesn't cost you your level.</p></div>`;
+  return `<div class="card how"><h3>Levels</h3><ul class="list att-levels">${ATT_REWARDS.map(([lv, need]) => `<li><div><span class="att-badge att-${lv.toLowerCase()}">${lv}</span> <strong>${esc(need)}</strong></div></li>`).join("")}</ul>
+  <p class="small" style="margin-top:12px">A clean month means no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies don't break a streak. Each clean month also adds ${S.settings.points.att || 0} point${(S.settings.points.att || 0) === 1 ? "" : "s"} to the yearly standings. Once a year, a supervisor can use a streak saver so one rough month doesn't break your streak.</p></div>`;
 }
 function viewAttMain() {
   const me = myOp();
