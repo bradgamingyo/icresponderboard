@@ -181,6 +181,7 @@ async function load() {
     }
     loadError = "";
     if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
+    if (notifSeen === null) setTimeout(pollNotifs, 0);
   } catch (e) {
     loadError = "The board couldn't load. Check your connection and tap Refresh.";
   }
@@ -281,7 +282,7 @@ async function pollChat() {
 }
 (function chatLoop() {
   const wait = tab() === "chat" ? 5000 : 20000;
-  setTimeout(() => { (document.visibilityState === "visible" ? pollChat() : Promise.resolve()).finally(chatLoop); }, wait);
+  setTimeout(() => { (document.visibilityState === "visible" ? Promise.all([pollChat(), pollNotifs()]) : Promise.resolve()).finally(chatLoop); }, wait);
 })();
 const SUG_CATS = ["Equipment & trucks", "Safety", "Scheduling", "Training", "Morale & recognition", "Other"];
 const SUG_STATUS = ["New", "Under review", "Planned", "Done", "Not planned"];
@@ -389,6 +390,75 @@ function viewAttSup() {
   <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o) => { const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
+}
+/* ---------- notifications ---------- */
+const NOTIF = "Notifications";
+let NOTIFS = [], notifOpen = false, notifSeen = null;
+const personKey = (kind, o) => o ? (o.email ? "email:" + o.email : kind + ":" + o.id) : "";
+function myKeys() { const k = []; if (ME && ME.email) k.push("email:" + ME.email); const o = myOp(), su = mySup(); if (o) k.push("op:" + o.id); if (su) k.push("sup:" + su.id); return k; }
+function peopleNamed(text, staffOnly) {
+  const t = " " + low(text).replace(/[^a-z0-9@' -]/g, " ") + " ";
+  const ppl = [...(staffOnly ? [] : S.ops.map((o) => ["op", o])), ...S.sups.map((o) => ["sup", o])];
+  if (staffOnly) S.ops.filter((o) => o.email && adminEmails().includes(o.email)).forEach((o) => ppl.push(["op", o]));
+  const firsts = {};
+  ppl.forEach(([, o]) => { const f = low(o.name).split(" ")[0]; firsts[f] = (firsts[f] || 0) + 1; });
+  return ppl.filter(([, o]) => {
+    const n = low(o.name); if (n.length < 3) return false;
+    const f = n.split(" ")[0];
+    return t.includes(" " + n + " ") || t.includes(" @" + n + " ") || (firsts[f] === 1 && f.length > 2 && t.includes(" @" + f + " "));
+  }).map(([k, o]) => personKey(k, o));
+}
+const adminKeys = () => adminEmails().map((e) => "email:" + e);
+async function notify(keys, n) {
+  const mine = new Set(myKeys()), from = myName() || "Someone", at = new Date().toISOString();
+  for (const to of [...new Set(keys)].filter((k) => k && !mine.has(k))) {
+    try { await insertItem(NOTIF, { to, kind: n.kind, title: n.title, body: String(n.body || "").slice(0, 220), link: n.link || "", from, createdAt: at, read: false }); } catch (_) {}
+  }
+}
+async function pollNotifs() {
+  if (AUTH !== "ok" || !S || !ME) return;
+  const keys = myKeys();
+  if (!keys.length) return;
+  try {
+    const page = await queryItems(NOTIF, { filters: [{ field: "to", op: "in", value: keys }], sort: [{ field: "createdAt", direction: "desc" }], limit: 50 });
+    NOTIFS = page.items.map((r) => ({ id: r._id, kind: r.kind || "", title: r.title || "", body: r.body || "", link: r.link || "", from: r.from || "", at: r.createdAt || "", read: !!r.read }));
+    const fresh = notifSeen ? NOTIFS.filter((x) => !x.read && !notifSeen.has(x.id)) : [];
+    notifSeen = new Set(NOTIFS.map((x) => x.id));
+    if (fresh.length) notifToast(fresh[0], fresh.length);
+    updateNotifBadges();
+    const panel = document.getElementById("notif-list");
+    if (panel) panel.innerHTML = notifListHtml();
+  } catch (_) {}
+}
+function updateNotifBadges() {
+  const n = NOTIFS.filter((x) => !x.read).length;
+  document.querySelectorAll("[data-notifbadge]").forEach((el) => { el.hidden = !n; el.textContent = n > 99 ? "99+" : String(n); });
+}
+function notifToast(x, count) {
+  let w = document.getElementById("chat-toast");
+  if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
+  w.innerHTML = `<a href="${esc(x.link || "#")}" class="ct-link" data-notif-id="${esc(x.id)}"><span class="ct-ic" aria-hidden="true">🔔</span><span><strong>${count > 1 ? count + " new notifications" : esc(x.title)}</strong><span class="ct-text">${esc(count > 1 ? x.title : x.body)}</span></span></a><button type="button" class="ct-x" aria-label="Dismiss">✕</button>`;
+  w.hidden = false;
+  w.querySelector(".ct-x").onclick = () => { w.hidden = true; };
+  w.querySelector(".ct-link").onclick = () => { w.hidden = true; if (count === 1) markNotifs([x.id]); };
+  clearTimeout(chatToast.t);
+  chatToast.t = setTimeout(() => { w.hidden = true; }, 9000);
+}
+function markNotifs(ids) {
+  const list = NOTIFS.filter((x) => ids.includes(x.id) && !x.read);
+  list.forEach((x) => { x.read = true; patchItemFields(NOTIF, x.id, { read: true }).catch(() => {}); });
+  updateNotifBadges();
+}
+function notifListHtml() {
+  if (!NOTIFS.length) return '<p class="small" style="padding:8px 4px">No notifications yet. You\'ll hear about mentions, nominations and your Skill Challenge scores here.</p>';
+  return `<ul class="notif-items">${NOTIFS.map((x) => `<li class="${x.read ? "" : "unread"}"><a href="${esc(x.link || "#")}" data-notif-id="${esc(x.id)}"><strong>${esc(x.title)}</strong>${x.body ? `<span class="nb">${esc(x.body)}</span>` : ""}<span class="small">${esc(x.from ? x.from + " · " : "")}${esc(fmtAt(x.at))}</span></a></li>`).join("")}</ul>`;
+}
+function notifBell() {
+  const n = NOTIFS.filter((x) => !x.read).length;
+  return `<button class="refresh bell" data-act="notif" aria-label="Notifications" aria-expanded="${notifOpen}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cbadge" data-notifbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span></button>`;
+}
+function notifPanel() {
+  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div id="notif-list">${notifListHtml()}</div></div>` : "";
 }
 function viewKudos() {
   const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
@@ -841,8 +911,8 @@ function render() {
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
   else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
-  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
-  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : ""}</a>`).join("")}</nav>`}</header><div class="chev"></div>
+  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${notifBell()}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
+  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
   if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
   if (S) updateChatBadges();
@@ -860,6 +930,8 @@ root.addEventListener("click", (e) => {
   if (a === "mprev") return setM(shift(M, -1));
   if (a === "mnext") return setM(shift(M, 1));
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
+  if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) pollNotifs(); return; }
+  if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
   if (!S) return;
   if (a === "admin") { showAdmin = !showAdmin; return render(); }
@@ -957,6 +1029,7 @@ root.addEventListener("click", (e) => {
       }
       await patchItemFields(C.resp, rr.id, fields);
       rr.shout = on;
+      if (on) await notify([personKey("op", op(rr.op))], { kind: "judged", title: "Your Skill Challenge answer got a shout-out!", body: `"${sc.title}" is now on the board for everyone to learn from.`, link: "/index.html#skills" });
     }, on ? "Shout-out given and posted to Kudos" : "Shout-out removed");
   }
   if (a === "att") {
@@ -1134,11 +1207,11 @@ root.addEventListener("submit", (e) => {
     if (prog === "cb") {
       if (!g("area")) { setStatus("Add what improved"); return; }
       const row = { month: M, operatorId: g("op"), area: g("area"), lastMonth: g("before"), thisMonth: g("after"), winner: false };
-      return save(async () => { row.kudoId = await postKudo(g("by"), opName(row.operatorId), `Nominated for Most Improved Operator for a big improvement in ${row.area.toLowerCase()}. Keep it up!`); const it = await insertItem(C.cb, row); S.cb.push({ id: it._id, kudo: row.kudoId, month: M, op: row.operatorId, area: row.area, before: row.lastMonth, after: row.thisMonth, win: false }); }, "Nomination submitted and posted to Kudos");
+      return save(async () => { row.kudoId = await postKudo(g("by"), opName(row.operatorId), `Nominated for Most Improved Operator for a big improvement in ${row.area.toLowerCase()}. Keep it up!`); const it = await insertItem(C.cb, row); S.cb.push({ id: it._id, kudo: row.kudoId, month: M, op: row.operatorId, area: row.area, before: row.lastMonth, after: row.thisMonth, win: false }); await notify([personKey("op", op(row.operatorId))], { kind: "nomination", title: "You were nominated for Most Improved Operator!", body: `For improvement in ${row.area.toLowerCase()}.`, link: "/index.html#comeback" }); await notify(adminKeys(), { kind: "nomination", title: `New Most Improved nomination: ${opName(row.operatorId)}`, body: `From ${g("by") || "a supervisor"}: ${row.area}`, link: "/admin.html#comeback" }); }, "Nomination submitted and posted to Kudos");
     }
     if (!g("reason")) { setStatus("Add why they deserve it"); return; }
     const row = { program: prog, month: M, operatorId: g("op"), nominatedBy: g("by"), reason: g("reason"), criteria: d.getAll("crit").join(" | ") };
-    return save(async () => { row.kudoId = await postKudo(row.nominatedBy, opName(row.operatorId), `Nominated for ${prog === "chair" ? "The Boss's Chair" : "Operator of the Month"}: "${row.reason}"`); const it = await insertItem(C.noms, row); S.noms.push({ id: it._id, kudo: row.kudoId, prog, month: M, op: row.operatorId, by: row.nominatedBy, reason: row.reason, crit: d.getAll("crit") }); }, "Nomination submitted and posted to Kudos");
+    return save(async () => { row.kudoId = await postKudo(row.nominatedBy, opName(row.operatorId), `Nominated for ${prog === "chair" ? "The Boss's Chair" : "Operator of the Month"}: "${row.reason}"`); const it = await insertItem(C.noms, row); S.noms.push({ id: it._id, kudo: row.kudoId, prog, month: M, op: row.operatorId, by: row.nominatedBy, reason: row.reason, crit: d.getAll("crit") }); const pn = prog === "chair" ? "The Boss's Chair" : "Operator of the Month"; await notify([personKey("op", op(row.operatorId))], { kind: "nomination", title: `You were nominated for ${pn}!`, body: row.reason, link: "/index.html#kudos" }); await notify(adminKeys(), { kind: "nomination", title: `New ${pn} nomination: ${opName(row.operatorId)}`, body: `From ${row.nominatedBy || "a supervisor"}: ${row.reason}`, link: "/admin.html#noms" }); }, "Nomination submitted and posted to Kudos");
   }
   if (kind === "chair-session") {
     if (!isAdmin()) return;
@@ -1177,7 +1250,7 @@ root.addEventListener("submit", (e) => {
     const fields = { judgedBy: g("judge") };
     if (score !== null) fields.score = score;
     let saved = false;
-    return save(async () => { await patchItemFields(C.resp, rr.id, fields); if (score !== null) rr.score = score; rr.judge = fields.judgedBy; saved = true; }, "Score saved").then(() => { if (saved) showNotice(opName(rr.op)); });
+    return save(async () => { await patchItemFields(C.resp, rr.id, fields); const first = rr.score === null || rr.score === undefined; if (score !== null) rr.score = score; rr.judge = fields.judgedBy; saved = true; if (score !== null) { const sc0 = S.scen.find((x) => x.resp.includes(rr)); await notify([personKey("op", op(rr.op))], { kind: "judged", title: first ? "Your Skill Challenge answer was judged" : "Your Skill Challenge score was updated", body: `${sc0 ? `"${sc0.title}": ` : ""}${score}/10${fields.judgedBy ? " from " + fields.judgedBy : ""}`, link: "/index.html#skills" }); } }, "Score saved").then(() => { if (saved) showNotice(opName(rr.op)); });
   }
   if (kind === "resp") {
     if (!supOk()) return;
@@ -1192,13 +1265,13 @@ root.addEventListener("submit", (e) => {
   if (kind === "kudo") {
     if (!g("from") || !g("to") || !g("text")) return;
     const row = { fromName: g("from"), toName: g("to"), message: g("text"), postedAt: new Date().toISOString() };
-    return save(async () => { const it = await insertItem(C.kudo, row); S.kudos.unshift({ id: it._id, from: row.fromName, to: row.toName, text: row.message, at: row.postedAt }); }, "Kudos posted!");
+    return save(async () => { const it = await insertItem(C.kudo, row); S.kudos.unshift({ id: it._id, from: row.fromName, to: row.toName, text: row.message, at: row.postedAt }); await notify(peopleNamed(row.toName + " " + row.message, false), { kind: "mention", title: `${row.fromName} gave you kudos`, body: row.message, link: "/index.html#kudos" }); }, "Kudos posted!");
   }
   if (kind === "sug") {
     const text = g("text");
     if (!text) return;
     const row = { name: g("name"), category: g("cat"), suggestion: text, submittedAt: new Date().toISOString(), status: "New", supervisorNote: "" };
-    return save(async () => { const it = await insertItem(C.sug, row); S.sug.unshift({ id: it._id, name: row.name, cat: row.category, text, at: row.submittedAt, status: "New", note: "" }); }, "Thanks! Your suggestion was sent");
+    return save(async () => { const it = await insertItem(C.sug, row); S.sug.unshift({ id: it._id, name: row.name, cat: row.category, text, at: row.submittedAt, status: "New", note: "" }); await notify(peopleNamed(text, true), { kind: "mention", title: `You were mentioned in a suggestion`, body: text, link: "/supervisor.html#suggest" }); }, "Thanks! Your suggestion was sent");
   }
   if (kind === "sug-review") {
     if (!supOk()) return;
@@ -1208,7 +1281,7 @@ root.addEventListener("submit", (e) => {
     try { localStorage.setItem("imap-chat-name", g("by")); } catch (_) {}
     const row = { status: g("status"), supervisorNote: g("note") };
     if (row.status !== s.status || !s.assigned) row.assignedTo = g("by");
-    return save(async () => { await patchItemFields(C.sug, s.id, row); s.status = row.status; s.note = row.supervisorNote; if (row.assignedTo) s.assigned = row.assignedTo; }, "Saved");
+    return save(async () => { await patchItemFields(C.sug, s.id, row); s.status = row.status; s.note = row.supervisorNote; if (row.assignedTo) s.assigned = row.assignedTo; if (row.supervisorNote) await notify(peopleNamed(row.supervisorNote, true), { kind: "mention", title: `${g("by")} mentioned you on a suggestion`, body: row.supervisorNote, link: "/supervisor.html#suggest" }); }, "Saved");
   }
   if (kind === "edit-person") {
     const [k, id] = (f.dataset.key || "").split("|");
@@ -1224,7 +1297,7 @@ root.addEventListener("submit", (e) => {
     if (!author || !text) return;
     try { localStorage.setItem("imap-chat-name", author); } catch (_) {}
     const row = { author, message: text, sentAt: new Date().toISOString() };
-    return save(async () => { const it = await insertItem(C.chat, row); S.chat.push({ id: it._id, author, text, at: row.sentAt }); }, "Sent");
+    return save(async () => { const it = await insertItem(C.chat, row); S.chat.push({ id: it._id, author, text, at: row.sentAt }); await notify(peopleNamed(text, true), { kind: "mention", title: `${author} mentioned you in Supervisor Chat`, body: text, link: "/supervisor.html#chat" }); }, "Sent");
   }
   if (kind === "sup") {
     if (!isAdmin() || !g("name")) return;
@@ -1292,8 +1365,9 @@ window.addEventListener("pointermove", (e) => {
 window.addEventListener("pointerup", () => { drag = null; });
 window.addEventListener("pointercancel", () => { drag = null; });
 root.addEventListener("input", (e) => { if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value; });
+root.addEventListener("click", (e) => { const l = e.target.closest("[data-notif-id]"); if (l) { markNotifs([l.dataset.notifId]); notifOpen = false; } }, true);
 window.addEventListener("hashchange"
-, () => { openScript = null; tabMenu = false; render(); window.scrollTo(0, 0); });
+, () => { openScript = null; tabMenu = false; notifOpen = false; render(); window.scrollTo(0, 0); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S && !busy) load(); });
 const ME_KEY = "imap-me";
 function cachedMe() { try { const m = JSON.parse(localStorage.getItem(ME_KEY) || "null"); return m && m.email && m.work ? m : null; } catch (_) { return null; } }
