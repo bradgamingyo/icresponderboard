@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Signing in… · IMAP Recognition Board</title>
+<link rel="icon" href="/logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="/styles.css?v=mx9469jm">
+</head>
+<body>
+<div class="auth-page"><div class="auth-card"><div class="auth-head"><img src="/logo.png" alt="Incident Clear" width="132" height="84"><h1>IMAP Recognition Board</h1><p>Recognizing the people who keep our roads clear</p></div><div class="auth-stripe"></div><div class="auth-body" id="msg"><p class="auth-wait">Signing you in…</p></div><p class="auth-foot">Incident Clear employees only</p></div></div>
+<script type="module">
+import { finishLogin } from "/js/auth.js?v=mx9469jm";
+finishLogin().catch((e) => {
+  const el = document.getElementById("msg");
+  el.innerHTML = "";
+  const h = document.createElement("h2"); h.textContent = "Sign-in didn't finish";
+  const p = document.createElement("p"); p.textContent = String((e && e.message) || e);
+  const a = document.createElement("a"); a.className = "pri navlink"; a.href = "/index.html"; a.textContent = "Back to sign in";
+  el.append(h, p, a);
+});
+</script>
+</body>
+</html>

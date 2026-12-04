@@ -1,0 +1,1181 @@
+import { queryItems, insertItem, patchItemFields, removeItem } from "/js/wix/items.js";
+import { startLogin, currentUser, signOut, signInWithPassword, registerMember, verifyCode, sendReset, adminCreateAccount, preloadCaptcha, mountCaptchas, takeCaptcha } from "/js/auth.js?v=mx9469jm";
+
+const C = {
+  ops: "Operators", noms: "Nominations", oom: "OperatorOfMonth", chair: "BossChair",
+  scen: "SkillScenarios", resp: "SkillResponses", cb: "Comebacks", set: "BoardSettings",
+  sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts"
+};
+const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
+const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["suggest", "Suggestions"], ["schedule", "Schedule"]];
+const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1 } };
+
+let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
+let supHash = "";
+try { supHash = sessionStorage.getItem("imap-sup") || ""; } catch (e) {}
+let adminHash = "", showAdmin = false;
+try { adminHash = sessionStorage.getItem("imap-admin") || ""; } catch (e) {}
+let AUTH = "checking", ME = null, authErr = "";
+const DEFAULT_ADMIN = "jbuchanan@incidentclear.com";
+const emailList = (v) => [...new Set(String(v || "").toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+function adminEmails() { const l = emailList(S && S.settings.adminEmails); return l.length ? l : [DEFAULT_ADMIN]; }
+const isAdmin = () => MODE !== "main" && !!S && !!ME && AUTH === "ok" && adminEmails().includes(ME.email);
+const supOk = () => !!S && !!ME && AUTH === "ok" && (adminEmails().includes(ME.email) || S.sups.some((o) => o.email && o.email === ME.email));
+const canAdmin = () => !!S && !!ME && AUTH === "ok" && adminEmails().includes(ME.email);
+let editingProfile = false, profileNote = "";
+const low = (x) => String(x || "").trim().toLowerCase();
+function myOp() { return ME && S ? S.ops.find((o) => o.email && o.email === ME.email) || null : null; }
+function mySup() { return ME && S ? S.sups.find((o) => o.email && o.email === ME.email) || null : null; }
+function myName() { const s = mySup(), o = myOp(); return s ? s.name : o ? o.name : ""; }
+function needsProfile() { return !!S && AUTH === "ok" && !mySup() && !myOp(); }
+function viewProfile() {
+  const o = myOp();
+  const first = o ? (o.first || o.name.split(" ")[0]) : "";
+  const last = o ? (o.last || o.name.split(" ").slice(1).join(" ")) : "";
+  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name or unit number." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
+}async function initAuth() {
+  ME = await currentUser();
+  AUTH = !ME ? "out" : ME.work ? "ok" : "wrong";
+}
+let authMode = "in", authStateToken = "", authBusy = false, authInfo = "", authEmail = "", loginNeedsCap = false;
+function viewAuth() {
+  if (AUTH === "out") preloadCaptcha();
+  setTimeout(mountCaptchas, 0);
+  const on = (m) => authMode === m ? ' class="on"' : "";
+  const tabs = `<div class="auth-tabs" role="tablist"><button type="button" data-act="auth-mode" data-m="in"${on("in")}>Sign in</button><button type="button" data-act="auth-mode" data-m="up"${on("up")}>Create account</button></div>`;
+  const err = authErr ? `<p class="auth-err" role="alert">${esc(authErr)}</p>` : "";
+  const info = authInfo ? `<p class="auth-info">${esc(authInfo)}</p>` : "";
+  const dis = authBusy ? " disabled" : "";
+  const emailIn = `<label>Work email<input name="email" type="email" required autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="name@incidentclear.com" value="${esc(authEmail)}"></label>`;
+  const back = '<button type="button" class="linkbtn" data-act="auth-mode" data-m="in">Back to sign in</button>';
+  let body;
+  if (AUTH === "checking") body = '<p class="auth-wait">Checking your sign-in…</p>';
+  else if (AUTH === "wrong") body = `<h2>Work email required</h2><p>You're signed in as <strong>${esc(ME && ME.email)}</strong>. This board is only for Incident Clear employees. Sign out, then sign in with your @incidentclear.com email.</p><button class="pri wide" data-act="signout">Sign out</button>`;
+  else if (authMode === "verify") body = `<h2>Check your email</h2><p>We sent a verification code to <strong>${esc(authEmail)}</strong>. Enter it below to finish.</p>${err}<form data-form="auth-verify"><label>Verification code<input name="code" required inputmode="numeric" autocomplete="one-time-code"></label><button class="pri wide"${dis}>${authBusy ? "Checking…" : "Verify"}</button></form>${back}`;
+  else if (authMode === "reset") body = `<h2>Reset your password</h2><p>Enter your work email and we'll send you a link to set a new password.</p>${err}<form data-form="auth-reset">${emailIn}<button class="pri wide"${dis}>${authBusy ? "Sending…" : "Send reset link"}</button></form>${back}`;
+  else if (authMode === "pending") body = `<h2>Almost there</h2><p>Your account was created and is waiting for approval. You'll be able to sign in as soon as it's approved.</p>${back}`;
+  else if (authMode === "up" && false) body = `${tabs}${err}<form data-form="auth-up"><div class="f2"><label>First name<input name="first" required autocomplete="given-name"></label><label>Last name<input name="last" required autocomplete="family-name"></label></div>${emailIn}<label>Create a password<input name="password" type="password" required minlength="6" autocomplete="new-password"></label><div class="cap-box"></div><button class="pri wide"${dis}>${authBusy ? "Creating account…" : "Create account"}</button></form>`;
+  else body = `${err}${info}<form data-form="auth-in">${emailIn}<label>Password<input name="password" type="password" required autocomplete="current-password"></label>${loginNeedsCap ? '<div class="cap-box"></div>' : ""}<button class="pri wide"${dis}>${authBusy ? "Signing in…" : "Sign in"}</button></form><button type="button" class="linkbtn" data-act="auth-mode" data-m="reset">Forgot password?</button><p class="small" style="text-align:center;margin:2px 0 0">Need an account? Ask your supervisor.</p>`;
+  return `<div class="auth-page"><div class="auth-card"><div class="auth-head"><img src="/logo.png" alt="Incident Clear" width="132" height="84"><h1>IMAP Recognition Board</h1><p>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognizing the people who keep our roads clear"}</p></div><div class="auth-stripe"></div><div class="auth-body">${body}</div><p class="auth-foot">Incident Clear employees only · sign in with your @incidentclear.com email<br><span class="auth-cap">Protected by reCAPTCHA · Google <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Privacy</a> &amp; <a href="https://policies.google.com/terms" target="_blank" rel="noopener">Terms</a></span></p></div></div>`;
+}
+async function sha(t) { const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join(""); }
+// Keep the site's own page links (Board, Supervisor Panel, Admin Panel) in the same tab.
+window.addEventListener("click", (e) => {
+  if (e.defaultPrevented && e.button !== 0) return;
+  if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = e.target.closest && e.target.closest("a[href]");
+  if (!a || a.getAttribute("target") === "_blank") return;
+  let url;
+  try { url = new URL(a.getAttribute("href"), location.href); } catch (_) { return; }
+  if (url.origin !== location.origin || !/\.html$/.test(url.pathname)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (url.pathname === location.pathname) { if (url.hash !== location.hash) location.hash = url.hash; return; }
+  location.assign(url.href);
+}, true);const root = document.getElementById("root");
+root.addEventListener("click", (e) => {
+  const b = e.target.closest('[data-act="signin"],[data-act="signout"],[data-act="profile"],[data-act="profile-cancel"],[data-act="auth-mode"],[data-act="acct-reset"]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (b.dataset.act === "auth-mode") { if (authBusy) return; authMode = b.dataset.m || "in"; authErr = ""; authInfo = ""; render(); return; }
+  if (b.dataset.act === "profile" || b.dataset.act === "profile-cancel") { editingProfile = b.dataset.act === "profile"; profileNote = ""; render(); window.scrollTo(0, 0); return; }
+  if (b.dataset.act === "acct-reset") {
+    const em = b.dataset.email;
+    b.disabled = true; b.textContent = "Sending…";
+    sendReset(em).then(() => { b.textContent = "Reset email sent"; showPop({ t: "Reset email sent", m: em + " will get an email with a link to set a new password.", s: "Let them know to check their inbox (and junk folder)." }); })
+      .catch(() => { b.disabled = false; b.textContent = "Send password reset"; setStatus("Couldn't send the reset email. Try again."); });
+    return;
+  }
+  if (b.dataset.act === "signout") { try { localStorage.removeItem("imap-me"); } catch (_) {} signOut(); return; }
+  b.disabled = true;
+  startLogin().catch((err) => { authErr = "Couldn't open the sign-in page (" + (err && err.message || err) + "). Please try again."; render(); });
+});
+root.addEventListener("submit", (e) => {
+  const f = e.target, kind = f.dataset.form || "";
+  if (!kind.startsWith("auth-")) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (authBusy) return;
+  const d = new FormData(f), g = (k) => String(d.get(k) || "").trim();
+  const email = g("email").toLowerCase();
+  if (email) authEmail = email;
+  authErr = ""; authInfo = "";
+  if (kind !== "auth-verify" && !email.endsWith("@incidentclear.com")) { authErr = "Use your @incidentclear.com work email."; render(); return; }
+  const cap = takeCaptcha(f);
+  if ((kind === "auth-up" || (kind === "auth-in" && loginNeedsCap)) && !cap) { authErr = "Tick the \u201cI'm not a robot\u201d box first."; render(); return; }
+  const run = async () => {
+    let r;
+    if (kind === "auth-in") r = await signInWithPassword(email, d.get("password") || "", cap);
+    else if (kind === "auth-up") r = await registerMember(email, d.get("password") || "", g("first"), g("last"), cap);
+    else if (kind === "auth-verify") r = await verifyCode(g("code"), authStateToken);
+    else { await sendReset(email); authMode = "in"; authInfo = "Check your email for a link to reset your password."; return ""; }
+    if (r.state === "REDIRECT") return "keep";
+    if (r.state === "REQUIRE_EMAIL_VERIFICATION") { authStateToken = r.stateToken; authMode = "verify"; }
+    else if (r.state === "REQUIRE_OWNER_APPROVAL") authMode = "pending";
+    else authErr = "Sign-in didn't finish. Please try again.";
+    return "";
+  };
+  authBusy = true; render();
+  run().then((k) => { if (k === "keep") return; authBusy = false; render(); })
+    .catch((err) => { authBusy = false; authErr = (err && err.message) || String(err); if (kind === "auth-in" && /security check/i.test(authErr)) { loginNeedsCap = true; authErr = "Please tick the \u201cI'm not a robot\u201d box and sign in again."; } render(); });
+});
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const now = new Date();
+const thisMonth = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0");
+let M = thisMonth;
+try { M = sessionStorage.getItem("imap-month") || thisMonth; } catch (e) {}
+const shift = (ym, d) => { let [y, m] = ym.split("-").map(Number); m += d; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return y + "-" + String(m).padStart(2, "0"); };
+const mLabel = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1, 1).toLocaleString("en-US", { month: "long", year: "numeric" }); };
+const op = (id) => S.ops.find((o) => o.id === id);
+const opName = (id) => op(id)?.name || "(removed operator)";
+const tab = () => TABS.some((t) => t[0] === location.hash.slice(1)) ? location.hash.slice(1) : TABS[0][0];
+const splitList = (v) => String(v || "").split(",").map((x) => x.trim()).filter(Boolean);
+
+/* ---------- data ---------- */
+async function all(id) {
+  const out = [];
+  let skip = 0;
+  for (let i = 0; i < 20; i++) {
+    const page = await queryItems(id, { limit: 100, skip });
+    out.push(...page.items);
+    if (!page.hasNext) break;
+    skip += 100;
+  }
+  return out;
+}
+async function load() {
+  try {
+    const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct] = await Promise.all(Object.values(C).map(all));
+    const st = set[0];
+    S = {
+      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "" })),
+      sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
+      chat: chatRows(chat),
+      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "" })),
+      adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
+      kudos: kudos.map((r) => ({ id: r._id, from: r.fromName || "", to: r.toName || "", text: r.message || "", at: r.postedAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
+      sug: sug.map((r) => ({ id: r._id, name: r.name || "", cat: r.category || "", text: r.suggestion || "", at: r.submittedAt || "", status: r.status || "New", note: r.supervisorNote || "", assigned: r.assignedTo || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
+      noms: noms.map((r) => ({ id: r._id, kudo: r.kudoId || "", prog: r.program, month: r.month, op: r.operatorId, by: r.nominatedBy || "", reason: r.reason || "", crit: String(r.criteria || "").split(" | ").filter(Boolean) })),
+      oom: oom.map((r) => ({ id: r._id, month: r.month, zone: r.zone, shift: r.shift, op: r.operatorId, announced: !!r.announced, by: r.announcedBy || "" })),
+      chair: chair.map((r) => ({ id: r._id, month: r.month, op: r.operatorId, problem: r.problem || "", solution: r.solution || "", decision: r.decision || "Pending", explain: r.explanation || "" })),
+      scen: scen.map((r) => ({ id: r._id, month: r.month, title: r.title || "", text: r.situation || "", release: r.releaseAt || "", resp: [] })),
+      cb: cb.map((r) => ({ id: r._id, kudo: r.kudoId || "", month: r.month, op: r.operatorId, area: r.area || "", before: r.lastMonth || "", after: r.thisMonth || "", win: !!r.winner })),
+      settings: st ? {
+        id: st._id,
+        zones: splitList(st.zones).length ? splitList(st.zones) : DEFAULT_SETTINGS.zones,
+        shifts: splitList(st.shifts).length ? splitList(st.shifts) : DEFAULT_SETTINGS.shifts,
+        codeHash: st.supervisorCodeHash || "",
+        deadline: st.nominationDeadline || 25,
+        adminHash: st.adminCodeHash || "",
+        schedUrl: st.scheduleUrl || "",
+        adminEmails: st.adminEmails || "",
+        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1 }
+      } : structuredClone(DEFAULT_SETTINGS)
+    };
+    for (const r of resp) {
+      const s = S.scen.find((x) => x.id === r.scenarioId);
+      if (s) s.resp.push({ id: r._id, op: r.operatorId, text: r.response || "", score: typeof r.score === "number" ? r.score : null, shout: !!r.shoutOut, judge: r.judgedBy || "", diagram: r.diagram || "", at: r.submittedAt || "", kudo: r.kudoId || "" });
+    }
+    loadError = "";
+    if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
+  } catch (e) {
+    loadError = "The board couldn't load. Check your connection and tap Refresh.";
+  }
+  render();
+}
+async function save(fn, okMsg = "Saved") {
+  const pop = pendingPop;
+  pendingPop = null;
+  if (busy) return;
+  busy = true; confirmKey = null; setStatus("Saving…");
+  let done = false;
+  try { await fn(); setStatus(okMsg); done = true; }
+  catch (e) { setStatus("Couldn't save. Tap Refresh and try again."); }
+  busy = false; render();
+  if (done && pop) showPop(pop);
+}
+
+/* ---------- views ---------- */
+const opOptions = (sel, filter) => '<option value="">Choose operator…</option>' + S.ops.filter(filter || (() => true)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => `<option value="${esc(o.id)}"${o.id === sel ? " selected" : ""}>${esc(o.name)} · ${esc(o.zone)} ${esc(o.shift)}</option>`).join("");
+const critTags = (c) => c && c.length ? `<div class="small">${c.map(esc).join(" · ")}</div>` : "";
+const noRoster = () => S.ops.length ? "" : '<p class="note">No operators yet. Add your crew under <a href="/supervisor.html#standings">Standings &amp; Roster</a> in the Supervisor Panel first.</p>';
+const delBtn = (key, label) => `<button class="ghost" data-act="del" data-key="${esc(key)}">${confirmKey === key ? "Tap again to confirm" : esc(label)}</button>`;
+
+function radioScript(name) {
+  return `Attention all units, attention all units. We'd like to take a moment to congratulate one of our own.
+
+Congratulations to ${name}, this month's IMAP Operator of the Month!
+
+${name}, your hard work, your commitment to safety and the way you take care of everyone out on the road have not gone unnoticed. You set the standard for all of us.
+
+Congratulations, ${name}, and thank you for everything you do. Keep up the great work and stay safe out there!`;
+}function shoutScript(kind, name, detail) {
+  return kind === "skill"
+    ? `Attention all units. This month's Roadway Skill Challenge shout-out goes to ${name} for the safest, most effective response to "${detail}". Great example for everyone. Keep it up!`
+    : `Attention all units. This month's Most Improved Operator is ${name}, for the biggest improvement in ${detail}. Hard work pays off. Congratulations!`;
+}
+const chatRows = (rows) => rows.map((r) => ({ id: r._id, author: r.author || "", text: r.message || "", at: r.sentAt || "" })).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+const chatName = () => myName();
+const fmtAt = (iso) => iso ? new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+const supByField = () => `<input type="hidden" name="by" value="${esc(myName())}"><p class="small signed-as">Signing as <strong>${esc(myName() || "—")}</strong></p>`;
+function msgsHtml() {
+  const me = chatName();
+  const msgs = S.chat.slice(-300);
+  return msgs.length ? msgs.map((m) => `<div class="msg${m.author === me ? " mine" : ""}"><div class="meta"><strong>${esc(m.author)}</strong><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("msg|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Start the conversation.</p>';
+}
+function viewChat() {
+  if (!supOk()) return viewLocked("chat");
+  const me = chatName();
+  const names = S.sups.map((s) => s.name);
+  if (isAdmin()) names.push("Program lead");
+  return `<section><h2>Supervisor Chat</h2><p class="lead">A place for supervisors to talk through nominations, winners and anything else about the program. New messages show up on their own while this tab is open.</p>
+  <div class="row" style="margin:-10px 0 18px"><button class="ghost" data-act="chat-refresh">Check for new messages</button></div>
+  <div class="card"><div class="msgs" id="msgs">${msgsHtml()}</div>
+  <form data-form="chat" class="chatform"><input type="hidden" name="author" value="${esc(myName())}"><p class="small signed-as">Posting as <strong>${esc(myName())}</strong></p>
+  <label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
+}
+async function pollChat() {
+  if (tab() !== "chat" || !supOk() || busy) return;
+  try {
+    const rows = chatRows(await all(C.chat));
+    if (rows.length === S.chat.length && (rows[rows.length - 1] || {}).id === (S.chat[S.chat.length - 1] || {}).id) return;
+    S.chat = rows;
+    const el = document.getElementById("msgs");
+    if (el) { el.innerHTML = msgsHtml(); el.scrollTop = el.scrollHeight; }
+  } catch (e) {}
+}
+setInterval(() => { if (document.visibilityState === "visible") pollChat(); }, 15000);
+const SUG_CATS = ["Equipment & trucks", "Safety", "Scheduling", "Training", "Morale & recognition", "Other"];
+const SUG_STATUS = ["New", "Under review", "Planned", "Done", "Not planned"];
+function viewSuggest() {
+  const form = `<div class="card"><h3>Share a suggestion</h3><p class="small">Got an idea to make IMAP better? Only supervisors can read what you send. Leave the box unchecked to stay anonymous.</p><form data-form="sug"><label class="check"><input type="checkbox" name="name" value="${esc(myName())}"> Include my name (${esc(myName())})</label><label>Topic<select name="cat">${SUG_CATS.map((c) => `<option>${esc(c)}</option>`).join("")}</select></label><label>Your suggestion<textarea name="text" required rows="5" placeholder="What's the problem, and how would you fix it?"></textarea></label><button class="pri">Send suggestion</button></form></div>`;
+  if (MODE !== "sup" || !supOk()) return `<section><h2>Suggestions</h2><p class="lead">Your ideas go straight to the supervisors.</p><div style="max-width:640px">${form}</div></section>`;
+  const fresh = S.sug.filter((s) => s.status === "New").length;
+  const inbox = S.sug.length ? `<ul class="list">${S.sug.map((s) => `<li><div><strong>${esc(s.name || "Anonymous")}</strong> <span class="small">${esc(s.cat)} · ${esc(fmtAt(s.at))}</span>${s.assigned ? ` <span class="tag">· Assigned to ${esc(s.assigned)}</span>` : ' <span class="small">· Unassigned</span>'}<div style="white-space:pre-wrap;margin-top:4px">${esc(s.text)}</div>
+  <form data-form="sug-review" data-id="${esc(s.id)}" style="margin-top:10px"><div class="f2"><label>Status<select name="status">${SUG_STATUS.map((x) => `<option${x === s.status ? " selected" : ""}>${x}</option>`).join("")}</select></label>${supByField()}</div><label>Supervisor notes<textarea name="note" rows="2">${esc(s.note)}</textarea></label><div class="row" style="margin-top:0"><button>Save</button>${isAdmin() ? delBtn("sug|" + s.id, "Delete") : ""}</div></form></div></li>`).join("")}</ul>` : '<p class="small">No suggestions yet.</p>';
+  return `<section><h2>Suggestions</h2><p class="lead">Your ideas go straight to the supervisors.</p><div class="two"><div class="card"><h3>Inbox · ${fresh} new</h3><p class="small">Only visible to supervisors.</p>${inbox}</div>${form}</div></section>`;
+}
+const certBtn = (award, name, sub, month) => `<button data-act="cert" data-award="${esc(award)}" data-name="${esc(name)}" data-sub="${esc(sub || "")}" data-month="${esc(month)}">Certificate</button>`;
+function showCert(d) {
+  let w = document.getElementById("cert");
+  if (!w) { w = document.createElement("div"); w.id = "cert"; w.className = "cert-wrap"; document.body.appendChild(w); }
+  w.hidden = false;
+  w.innerHTML = `<div class="cert-actions"><button class="pri" data-cert="print">Print or save as PDF</button><button data-cert="close">Close</button></div>
+  <div class="cert"><img src="/logo.png" alt="Incident Clear logo" class="cert-logo"><div class="cert-kicker">Certificate of Recognition</div><div class="cert-award">${esc(d.award)}</div><div class="cert-pre">Proudly presented to</div><div class="cert-name">${esc(d.name)}</div>${d.sub ? `<div class="cert-sub">${esc(d.sub)}</div>` : ""}<div class="cert-body">In recognition of outstanding professionalism, dedication to roadway safety and commitment to everyone we serve on the road.</div>
+  <div class="cert-foot"><div class="cert-month">${esc(mLabel(d.month))}</div><div class="cert-sign"><div class="sig">David Hahne</div><div class="line"></div><div><strong>David Hahne</strong><br>Project Manager</div></div></div></div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cert]");
+  if (!b) return;
+  if (b.dataset.cert === "print") { try { window.print(); } catch (_) {} }
+  else { const w = document.getElementById("cert"); if (w) w.hidden = true; }
+});
+function deadlineBanner() {
+  const [y, m] = M.split("-").map(Number);
+  const day = Math.min(S.settings.deadline || 25, new Date(y, m, 0).getDate());
+  const close = new Date(y, m - 1, day, 23, 59, 59);
+  const today = new Date();
+  const label = close.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+  if (close < today) return `<p class="note">Nominations for ${esc(mLabel(M))} closed on ${esc(label)}.</p>`;
+  if (today < new Date(y, m - 1, 1)) return `<p class="note">Nominations for ${esc(mLabel(M))} close ${esc(label)}.</p>`;
+  const days = Math.ceil((close - today) / 86400000);
+  return `<p class="note deadline">Nominations for ${esc(mLabel(M))} close <strong>${esc(label)}</strong>${days <= 1 ? ". Today is the last day!" : `. ${days} days left.`}</p>`;
+}
+function viewFame() {
+  const months = [...new Set([...S.oom.map((x) => x.month), ...S.cb.filter((c) => c.win).map((c) => c.month), ...S.scen.filter((s) => s.resp.some((r) => r.shout)).map((s) => s.month)])].filter(Boolean).sort().reverse();
+  const head = `<section><h2>Wall of Fame</h2><p class="lead">Every operator who's been recognized, month by month.</p>`;
+  if (!months.length) return head + '<div class="card empty"><p>The first winners will show up here once they\'re picked.</p></div></section>';
+  return head + months.map((m) => {
+    const items = [];
+    S.oom.filter((x) => x.month === m).forEach((x) => items.push(["Operator of the Month", `${x.zone} · ${x.shift} shift`, x.op]));
+    S.cb.filter((x) => x.month === m && x.win).forEach((x) => items.push(["Most Improved Operator", x.area, x.op]));
+    S.scen.filter((s) => s.month === m).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => items.push(["Skill Challenge shout-out", s.title, r.op])));
+    return `<h3 class="fame-month">${esc(mLabel(m))}</h3><div class="grid">${items.map(([award, sub, id]) => `<div class="card fame"><div class="tag">${esc(award)}</div><div class="name">${esc(opName(id))}</div>${sub ? `<div class="small">${esc(sub)}</div>` : ""}<div class="row">${certBtn(award, opName(id), sub, m)}</div></div>`).join("")}</div>`;
+  }).join("") + "</section>";
+}
+function viewKudos() {
+  const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
+  const list = S.kudos;
+  return `<section><h2>Kudos</h2><p class="lead">Give a shout-out to someone who had your back. Everyone can see these.</p><div class="two"><div>${list.length ? `<ul class="list" style="margin:0">${list.map((k) => `<li><div><div><strong>${esc(k.from || "Someone")}</strong> <span class="small">thanked</span> <strong>${esc(k.to)}</strong> <span class="small">· ${esc(fmtAt(k.at))}</span></div><div style="white-space:pre-wrap;margin-top:4px">${esc(k.text)}</div></div>${isAdmin() ? delBtn("kudo|" + k.id, "Delete") : ""}</li>`).join("")}</ul>` : '<div class="card"><p class="small">No kudos yet. Be the first to thank someone.</p></div>'}</div>
+  <div class="card"><h3>Give kudos</h3><form data-form="kudo"><input type="hidden" name="from" value="${esc(myName())}"><p class="small signed-as">Giving kudos as <strong>${esc(myName())}</strong></p><label>Who are you thanking?${names.length ? `<select name="to" required><option value="">Choose a name…</option>${names.map((n) => `<option>${esc(n)}</option>`).join("")}</select>` : `<input name="to" required>`}</label><label>What did they do?<textarea name="text" required rows="4" placeholder="e.g. Covered my call on I-40 Tuesday so I could get to my kid's game."></textarea></label><button class="pri">Post kudos</button></form></div></div></section>`;
+}
+const pwInput = (name, label, extra) => `<label>${label}<input name="${name}" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required${extra || ""}></label>`;
+function viewAdminLocked() {
+  return `<section><h2>Admin only</h2><p class="lead">The Admin Panel is where winners are picked and access is managed. Your work email (${esc(ME ? ME.email : "")}) isn't on the admin list.</p><a class="pri navlink" href="/index.html">Back to the board</a></section>`;
+}
+const SCHED_DEFAULT = "https://1drv.ms/x/c/19a7f0d349ce5f09/IQBxNaa2KYIWTIvnBwSDnnI1AeI1mrp4ClY-g0AbR-ZkFgk";
+function schedLink() { return (S && S.settings.schedUrl) || SCHED_DEFAULT; }
+function schedOpen(raw) {
+  const u = String(raw || "").trim();
+  const m = u.match(/src\s*=\s*["']([^"']+)["']/i);
+  const v = m ? m[1].replace(/&amp;/g, "&") : u;
+  return /^https:\/\//i.test(v) ? v : "";
+}
+function schedSrc(raw) {
+  let u = schedOpen(raw);
+  if (!u) return "";
+  if (/1drv\.ms|onedrive\.live\.com|sharepoint\.com/i.test(u) && !/[?&]em=2/.test(u)) u += (u.includes("?") ? "&" : "?") + "em=2&wdAllowInteractivity=False&wdHideGridlines=True&wdHideHeaders=True&wdDownloadButton=False";
+  return u;
+}
+function viewSchedule() {
+  const raw = schedLink(), src = schedSrc(raw), open = schedOpen(raw);
+  const frame = src ? `<div class="card sched-card"><iframe class="sched-frame" src="${esc(src)}" title="Live schedule" loading="lazy" allowfullscreen></iframe></div>` : '<div class="card empty"><p>No schedule link yet.</p></div>';
+  const openBtn = open ? `<a class="refresh navlink" href="${esc(open)}" target="_blank" rel="noopener">Open full schedule ↗</a>` : "";
+  if (MODE === "admin") {
+    return `<section><h2>Schedule</h2><p class="lead">Paste the share link, or the embed code from Excel (File → Share → Embed), for the live schedule. The board's Schedule tab switches over as soon as you save.</p><div class="card"><form data-form="sched"><label>Schedule link or embed code<textarea name="url" rows="3" required>${esc(S.settings.schedUrl || SCHED_DEFAULT)}</textarea></label><button class="pri">Save schedule link</button></form></div><h3 style="margin-top:24px">Preview</h3>${frame}<div class="row">${openBtn}</div></section>`;
+  }
+  return `<section><h2>Schedule</h2><p class="lead">The live schedule. Any changes made to it show up here automatically.</p>${frame}<div class="row">${openBtn}<span class="small">If the schedule doesn't load, tap Open full schedule.</span></div></section>`;
+}let acctTracked = false;
+async function trackAccount() {
+  try {
+    const now = new Date().toISOString(), name = myName() || ME.name || ME.email;
+    const a = S.acct.find((x) => x.email === ME.email);
+    if (!a) { if (!adminEmails().includes(ME.email)) return; const it = await insertItem(C.acct, { email: ME.email, name, firstSeen: now, lastSeen: now }); S.acct.push({ id: it._id, email: ME.email, name, first: now, last: now }); }
+    else if (!a.first || !a.last || Date.now() - new Date(a.last).getTime() > 3600000 || a.name !== name) { const p = { lastSeen: now, name }; if (!a.first) p.firstSeen = now; await patchItemFields(C.acct, a.id, p); a.last = now; a.name = name; if (!a.first) a.first = now; }
+  } catch (_) {}
+}
+function acctRole(email) {
+  if (adminEmails().includes(email)) return "Admin";
+  const s = S.sups.find((o) => o.email === email);
+  if (s) return s.title || "Supervisor";
+  const o = S.ops.find((x) => x.email === email);
+  return o ? "Operator" + (o.unit ? " · Unit " + o.unit : "") : "No profile yet";
+}
+function notInvited() {
+  if (!S || AUTH !== "ok" || !ME) return false;
+  if (adminEmails().includes(ME.email)) return false;
+  if (S.sups.some((o) => o.email && o.email === ME.email)) return false;
+  return !S.acct.some((a) => a.email === ME.email);
+}
+function viewNotInvited() {
+  return `<section><div class="card" style="max-width:560px"><h2>Account not set up yet</h2><p class="lead">You're signed in as <strong>${esc(ME.email)}</strong>, but this account wasn't created by the program lead. Accounts for the Recognition Board are set up by an admin. Ask your supervisor to have you added.</p><button class="pri" data-act="signout">Sign out</button></div></section>`;
+}function viewAccounts() {
+  setTimeout(mountCaptchas, 0);
+  const extra = S.ops.filter((o) => o.email && !S.acct.some((a) => a.email === o.email)).map((o) => ({ email: o.email, name: o.name, first: "", last: "" }));
+  const list = [...S.acct, ...extra].sort((a, b) => String(b.last).localeCompare(String(a.last)) || String(a.name).localeCompare(String(b.name)));
+  const when = (a) => a.first ? `Joined ${esc(fmtAt(a.first))} · Last signed in ${esc(fmtAt(a.last))}` : a.id ? "Account created · hasn't signed in yet" : "Signed up before tracking started";
+  return `<section><h2>Accounts (${list.length})</h2><p class="lead">Everyone who has signed in to the board. For security, nobody can see or type in someone else's password. Tap <strong>Send password reset</strong> and they'll get an email with a link to set a new one.</p><div class="card" style="margin-bottom:20px"><h3>Create an account for someone</h3><p class="small">Set a temporary password and share it with them. They can change it any time with Forgot password? on the sign-in page.</p><form data-form="acct-create"><div class="f2"><label>First name<input name="first" required autocomplete="off"></label><label>Last name<input name="last" required autocomplete="off"></label></div><div class="f2"><label>Work email<input name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="name@incidentclear.com"></label><label>Temporary password<input name="password" type="text" required minlength="6" autocapitalize="off" spellcheck="false" autocomplete="off"></label></div><div class="cap-box"></div><button class="pri">Create account</button></form></div>${list.length ? `<div class="card"><ul class="list">${list.map((a) => `<li><div><strong>${esc(a.name || a.email)}</strong> <span class="tag">${esc(acctRole(a.email))}</span><div class="small">${esc(a.email)}</div><div class="small">${when(a)}</div></div><div class="row" style="margin-top:0"><button class="ghost" data-act="acct-reset" data-email="${esc(a.email)}">Send password reset</button></div></li>`).join("")}</ul></div>` : '<div class="card empty"><p>No one has signed in yet.</p></div>'}<p class="small" style="margin-top:16px">People show up here when they sign in. To delete someone's account completely, use your Wix dashboard under Contacts → Site Members.</p></section>`;
+}function viewPasscodes() {
+  const sups = S.sups.slice().sort((a, b) => (b.title ? 1 : 0) - (a.title ? 1 : 0) || a.name.localeCompare(b.name));
+  return `<section><h2>Access</h2><p class="lead">Everyone signs in with their @incidentclear.com work email. Use this page to choose who can open the Supervisor Panel and this Admin Panel. Everyone else with a work email can see the main board.</p><div class="two">
+  <div class="card"><h3>Admin Panel</h3><p class="small">These work emails can open the Admin Panel and the Supervisor Panel. One email per line.</p><form data-form="access-admins"><label>Admin emails<textarea name="emails" rows="4" required>${esc(adminEmails().join("\n"))}</textarea></label><button class="pri">Save admin emails</button></form></div>
+  <div class="card"><h3>Supervisor Panel</h3><p class="small">Enter each supervisor's work email so they can open the Supervisor Panel. Leave it blank to block access.</p>${sups.length ? sups.map((o) => `<form data-form="sup-email" data-id="${esc(o.id)}" style="margin-bottom:16px"><label>${esc(o.name)}${o.title ? ` · ${esc(o.title)}` : ""}<input name="email" type="email" autocapitalize="off" spellcheck="false" placeholder="name@incidentclear.com" value="${esc(o.email)}"></label><button class="ghost">Save</button></form>`).join("") : '<p class="small">Add supervisors in the Supervisors tab first.</p>'}</div></div></section>`;
+}
+async function postKudo(from, to, message) {
+  const k = { fromName: from || "A supervisor", toName: to, message, postedAt: new Date().toISOString() };
+  const it = await insertItem(C.kudo, k);
+  S.kudos.unshift({ id: it._id, from: k.fromName, to: k.toName, text: k.message, at: k.postedAt });
+  return it._id;
+}
+function viewPointsAdmin() {
+  const y = M.slice(0, 4), rows = standings(y), P = S.settings.points;
+  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received" };
+  const adj = (S.adj || []).filter((x) => (x.month || "").startsWith(y));
+  return `<section><h2>${esc(y)} points</h2><p class="lead">Add or take away points for any operator, and set how many points each award is worth. Changes show up in the standings right away.</p>
+  <div class="two"><div class="card"><h3>Standings</h3>${rows.length ? `<table><thead><tr><th>#</th><th>Operator</th><th style="text-align:right">Points</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(opName(r.id))}${r.adjPts ? ` <span class="small">(adjusted ${r.adjPts > 0 ? "+" : ""}${r.adjPts})</span>` : ""}</td><td style="text-align:right"><strong>${r.total}</strong></td></tr>`).join("")}</tbody></table>` : '<p class="small">No points yet this year.</p>'}
+  <h3 style="margin-top:24px">Adjust points</h3>${S.ops.length ? `<form data-form="adj"><label>Operator<select name="op" required>${opOptions()}</select></label><label>Points (use a minus sign to take points away)<input name="pts" type="number" step="1" required placeholder="e.g. 5 or -3"></label><label>Reason<input name="reason" required placeholder="e.g. Covered three extra shifts"></label><button class="pri">Save adjustment</button></form>` : '<p class="small">Add operators to the roster first.</p>'}
+  ${adj.length ? `<h3 style="margin-top:24px">Adjustment history</h3><ul class="list">${adj.map((x) => `<li><div><strong>${esc(opName(x.op))}</strong> <span class="score" style="font-size:18px">${x.pts > 0 ? "+" : ""}${x.pts}</span><div class="small">${esc(x.reason)} · ${esc(fmtAt(x.at))}</div></div>${delBtn("adj|" + x.id, "Undo")}</li>`).join("")}</ul>` : ""}</div>
+  <div class="card"><h3>Points per award</h3><form data-form="pointvals">${Object.keys(lab).map((k) => `<label>${lab[k]}<input type="number" min="0" name="p_${k}" value="${P[k]}"></label>`).join("")}<button class="pri">Save point values</button></form></div></div></section>`;
+}
+function viewSugAdmin() {
+  const assigned = S.sug.filter((x) => x.assigned);
+  const unassigned = S.sug.filter((x) => !x.assigned);
+  const groups = {};
+  assigned.forEach((x) => { (groups[x.assigned] = groups[x.assigned] || []).push(x); });
+  const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+  const pill = (st) => `<span class="pill pill-${esc(String(st).toLowerCase().replace(/\s+/g, "-"))}">${esc(st)}</span>`;
+  const li = (x) => `<li><div><div>${pill(x.status)} <span class="small">${esc(x.cat)} · ${esc(fmtAt(x.at))} · from ${esc(x.name || "Anonymous")}</span></div><div style="white-space:pre-wrap;margin-top:6px">${esc(x.text)}</div>${x.note ? `<div class="small" style="margin-top:6px"><strong>Notes:</strong> ${esc(x.note)}</div>` : ""}</div></li>`;
+  const open = (list) => list.filter((x) => !["Done", "Not planned"].includes(x.status)).length;
+  return `<section><h2>Assigned suggestions</h2><p class="lead">${assigned.length} assigned, ${unassigned.length} waiting for a supervisor. Supervisors pick suggestions up in the Suggestions inbox of the Supervisor Panel.</p>
+  ${names.length ? `<div class="grid">${names.map((n) => `<div class="card"><h3>${esc(n)} <span class="small">(${groups[n].length} assigned · ${open(groups[n])} open)</span></h3><ul class="list">${groups[n].map(li).join("")}</ul></div>`).join("")}</div>` : '<div class="card"><p class="small">No suggestions have been assigned yet.</p></div>'}
+  ${unassigned.length ? `<h3 style="margin-top:32px">Unassigned (${unassigned.length})</h3><ul class="list">${unassigned.map(li).join("")}</ul>` : ""}</section>`;
+}
+let editId = null;function rosterLi(kind, o) {
+  const key = kind + "|" + o.id;
+  if (editId === key) {
+    const zones = [...S.settings.zones, ...(kind === "sup" ? ["All zones", "Spare"] : [])];
+    const shifts = [...S.settings.shifts, ...(kind === "sup" ? ["All shifts"] : [])];
+    const opt = (list, cur) => [...new Set([...list, cur].filter(Boolean))].map((z) => `<option${z === cur ? " selected" : ""}>${esc(z)}</option>`).join("");
+    return `<li><form data-form="edit-person" data-key="${esc(key)}" style="flex:1 1 100%"><div class="f2"><label>Name<input name="name" required value="${esc(o.name)}"></label><label>Zone<select name="zone">${opt(zones, o.zone)}</select></label><label>Shift<select name="shift">${opt(shifts, o.shift)}</select></label></div><div class="row" style="margin-top:0"><button class="pri">Save changes</button><button type="button" class="ghost" data-act="edit-cancel">Cancel</button></div></form></li>`;
+  }
+  return `<li><div><strong>${esc(o.name)}</strong> <span class="small">${o.title ? esc(o.title) : esc(o.zone) + " · " + esc(o.shift)}</span></div><div class="row" style="margin-top:0"><button class="ghost" data-act="edit" data-key="${esc(key)}">Edit</button>${delBtn(key, "Remove")}</div></li>`;
+}
+function viewSupsAdmin() {  return `<section><h2>Supervisors</h2><p class="lead">Only you can add or remove supervisors. They show up as names to pick from when supervisors nominate, judge and chat.</p><div class="card" style="max-width:760px">
+  ${S.sups.some((o) => o.title) ? `<h3>Management</h3><ul class="list" style="margin-bottom:28px">${S.sups.filter((o) => o.title).map((o) => rosterLi("sup", o)).join("")}</ul>` : ""}<h3>Supervisors (${S.sups.filter((o) => !o.title).length})</h3>${S.sups.some((o) => !o.title) ? `<ul class="list">${S.sups.filter((o) => !o.title).map((o) => rosterLi("sup", o)).join("")}</ul>` : '<p class="small">No supervisors yet. Add them here so they can pick their name when they nominate or chat.</p>'}
+  <form data-form="sup" style="margin-top:14px"><div class="f2"><label>Supervisor name<input name="name" required></label><label>Zone<select name="zone">${S.settings.zones.map((z) => `<option>${esc(z)}</option>`).join("")}<option>All zones</option><option>Spare</option></select></label><label>Shift<select name="shift">${S.settings.shifts.map((z) => `<option>${esc(z)}</option>`).join("")}<option>All shifts</option></select></label></div><button class="pri">Add supervisor</button></form></div></section>`;
+}
+function viewNomsAdmin() {
+  const noms = S.noms.filter((x) => x.month === M).sort((a, b) => opName(a.op).localeCompare(opName(b.op)));
+  const oomN = noms.filter((x) => x.prog === "oom"), chairN = noms.filter((x) => x.prog === "chair");
+  const cbs = S.cb.filter((c) => c.month === M);
+  const lastChair = S.chair.find((x) => x.month === shift(M, -1));
+  const seated = S.chair.find((x) => x.month === M);
+  const where = (id) => { const o = op(id); return o ? `<span class="small">${esc(o.zone)} · ${esc(o.shift)}</span>` : ""; };
+  const item = (x, action) => `<li><div><strong>${esc(opName(x.op))}</strong> ${where(x.op)}<div class="small">Nominated by ${esc(x.by || "a supervisor")}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.reason)}</div>${critTags(x.crit)}<div class="row">${action}${delBtn("nom|" + x.id, "Remove")}</div></div></li>`;
+  const oomItem = (x) => {
+    const o = op(x.op);
+    const won = S.oom.some((w) => w.month === M && w.op === x.op);
+    const taken = o && S.oom.find((w) => w.month === M && w.zone === o.zone && w.shift === o.shift);
+    if (o && isSpare(o.zone) && !won) return item(x, '<span class="small">Spare operator: pick them from the zone they covered on the Operator of the Month tab.</span>');
+    return item(x, won ? '<span class="ok">Winner</span>' : !o ? "" : `<button class="${taken ? "" : "pri"}" data-act="pick-oom" data-key="${esc(o.zone + "|" + o.shift)}" data-op="${esc(x.op)}">${taken ? "Make winner instead" : "Pick as winner"}</button>`);
+  };
+  const chairItem = (x) => {
+    if (seated) return item(x, seated.op === x.op ? '<span class="ok">In the chair</span>' : "");
+    if (lastChair && lastChair.op === x.op) return item(x, '<span class="warn">Not eligible: held the chair last month</span>');
+    return item(x, `<button class="pri" data-act="pick-chair" data-op="${esc(x.op)}">Seat them</button>`);
+  };
+  const cbItem = (c) => `<li><div><strong>${esc(opName(c.op))}</strong> ${where(c.op)}<div class="small">${esc(c.area)}</div><div class="f2" style="margin-top:6px"><div><div class="small">Last month</div>${esc(c.before)}</div><div><div class="small">This month</div>${esc(c.after)}</div></div><div class="row">${c.win ? '<span class="ok">Winner</span>' : `<button class="pri" data-act="cb-win" data-id="${esc(c.id)}">Pick as winner</button>`}${delBtn("cb|" + c.id, "Remove")}</div></div></li>`;
+  const card = (title, list, render, empty) => `<div class="card"><h3>${title} <span class="small">(${list.length})</span></h3>${list.length ? `<ul class="list">${list.map(render).join("")}</ul>` : `<p class="small">${empty}</p>`}</div>`;
+  const total = oomN.length + cbs.length;
+  return `<section><h2>Nominations · ${esc(mLabel(M))}</h2><p class="lead">${total} nomination${total === 1 ? "" : "s"} from supervisors this month. Review them and pick winners right here, or use the month arrows to look back.</p>
+  <div class="grid">${card("Operator of the Month", oomN, oomItem, "No nominations yet.")}${card("Most Improved Operator", cbs, cbItem, "No candidates yet.")}</div></section>`;
+}
+let pendingPop = null;
+function showPop(p) {
+  let w = document.getElementById("notice");
+  if (!w) { w = document.createElement("div"); w.id = "notice"; w.className = "notice-wrap"; document.body.appendChild(w); }
+  w.hidden = false;
+  w.innerHTML = `<div class="notice" role="dialog" aria-modal="true" aria-labelledby="notice-h"><div class="notice-badge">✓</div><h3 id="notice-h">${esc(p.t)}</h3><p>${esc(p.m)}</p>${p.s ? `<p class="small">${esc(p.s)}</p>` : ""}<button class="pri" data-notice="close">Got it</button></div>`;
+  const btn = w.querySelector("button");
+  if (btn) btn.focus();
+}
+const progLabel = (p) => p === "chair" ? "The Boss's Chair" : p === "cb" ? "Most Improved Operator" : "Operator of the Month";
+const POPS = {
+  nominate: (d, g) => ({ t: "Nomination submitted", m: `Thanks for recognizing ${opName(g("op"))}! Your nomination for ${progLabel(g("prog"))} is in and posted to Kudos.`, s: "The program lead will review it before winners are picked." }),
+  "chair-session": () => ({ t: "Session notes saved", m: "The decision and explanation are saved to the chair history.", s: "Be sure to share the decision with the operator in person too." }),
+  scen: (d, g) => ({ t: "Question scheduled", m: `"${g("title")}" goes live ${fmtRel(etMonday530(g("release")))}.`, s: "It stays hidden from operators until then." }),
+  op: (d, g) => ({ t: "Operator added", m: `${g("name")} is on the roster and can now be nominated and answer the Skill Challenge.` }),
+  settings: () => ({ t: "Settings saved", m: "Zones, shifts, point values and the nomination deadline are updated.", s: "Standings recalculate automatically." }),
+  sup: (d, g) => ({ t: "Supervisor added", m: `${g("name")} can now pick their name when nominating, judging and chatting.`, s: "Share the Supervisor Panel passcode with them separately." }),
+  sched: () => ({ t: "Schedule updated", m: "The Schedule tab on the board now shows this link.", s: "Open the board's Schedule tab to make sure it loads." }),  "access-admins": () => ({ t: "Admin access updated", m: "Only the emails on the list can open the Admin Panel.", s: "Changes apply the next time someone loads the page." }),
+  "sup-email": (d, g) => ({ t: "Supervisor access updated", m: g("email") ? `${g("email")} can now open the Supervisor Panel.` : "That supervisor no longer has Supervisor Panel access." }),  profile: (d, g) => ({ t: "You're all set", m: `Welcome, ${g("first")}! Your name now fills in automatically across the board.`, s: "Tap Profile at the top any time to change your name or unit number." }),  sug: () => ({ t: "Suggestion sent", m: "Thanks for speaking up! Your suggestion went straight to the supervisors.", s: "Only supervisors can read it." }),
+  "sug-review": (d, g, f) => { const s = S.sug.find((x) => x.id === f.dataset.id); const who = s && s.status === g("status") && s.assigned ? s.assigned : g("by"); return { t: "Suggestion updated", m: `Marked as "${g("status")}" and assigned to ${who}.`, s: "If they left their name, let them know where it stands." }; },
+  kudo: (d, g) => ({ t: "Kudos posted", m: `Thanks for recognizing ${g("to")}! Your kudos is up on the board for everyone to see.` }),
+  adj: (d, g) => { const p = parseInt(g("pts"), 10); return { t: "Points adjusted", m: `${p > 0 ? "+" : ""}${p} points for ${opName(g("op"))}.`, s: "It shows in the standings and the adjustment history now." }; },
+  pointvals: () => ({ t: "Point values saved", m: "The standings have been recalculated with the new values." }),
+  setsup: () => ({ t: "Supervisor passcode changed", m: "Share the new passcode with your supervisors. The old one no longer works." }),
+  admincode: () => ({ t: "Admin passcode changed", m: "Keep it somewhere safe. The old one no longer works." }),
+  "edit-person": (d, g) => ({ t: "Changes saved", m: `${g("name")}'s details are updated.` })
+};
+function viewLocked(what) {  return `<section><h2>Supervisors only</h2><p class="lead">${what === "panel" ? "The Supervisor Panel holds nominations, the suggestions inbox, the supervisor chat, standings and the roster." : what === "standings" ? "Standings, the roster and settings are for supervisors." : what === "chat" ? "The chat is for supervisors only." : "Nominations are submitted by supervisors."} Your work email (${esc(ME ? ME.email : "")}) isn't on the supervisor list yet. Ask the program lead to add it in the Admin Panel under Access.</p></section>`;
+}
+function viewNominate() {
+  if (!supOk()) return viewLocked();
+  const progName = { oom: "Operator of the Month", chair: "The Boss's Chair" };
+  const mine = S.noms.filter((x) => x.month === M && x.prog !== "chair").slice().reverse();
+  const cbs = S.cb.filter((c) => c.month === M);
+  return `<section><h2>Nominate an operator · ${esc(mLabel(M))}</h2>${deadlineBanner()}<p class="lead">Recognize an operator who earned it. Your nomination goes straight to the program you pick, and management makes the final call.</p>${noRoster()}
+  <div class="two"><div class="card"><form data-form="nominate">
+  <label>Program<select name="prog" data-role="prog"><option value="oom">Operator of the Month</option><option value="cb">Most Improved Operator (biggest improvement)</option></select></label>
+  <label>Operator<select name="op" required>${opOptions()}</select></label>
+  ${supByField()}
+  <div data-for="std"><label>Why they deserve it<textarea name="reason"></textarea></label>
+  <div style="margin-top:12px"><div class="small" style="margin-bottom:6px">What stood out</div><div class="chips">${CRIT.map((c) => `<label><input type="checkbox" name="crit" value="${esc(c)}">${esc(c)}</label>`).join("")}</div></div></div>
+  <div data-for="cb" hidden><div style="display:grid;gap:12px"><label>What improved<input name="area" placeholder="e.g. Response times, report quality, attendance"></label><label>Where they were last month<textarea name="before"></textarea></label><label>Where they are now<textarea name="after"></textarea></label></div></div>
+  <button class="pri">Submit nomination</button></form></div>
+  <div class="card"><h3>This month's nominations (${mine.length + cbs.length})</h3>${mine.length || cbs.length ? `<ul class="list">${mine.map((x) => `<li><div><strong>${esc(opName(x.op))}</strong> <span class="small">${esc(progName[x.prog] || "")} · by ${esc(x.by)}</span><div>${esc(x.reason)}</div>${critTags(x.crit)}</div>${delBtn("nom|" + x.id, "Withdraw")}</li>`).join("")}${cbs.map((c) => `<li><div><strong>${esc(opName(c.op))}</strong> <span class="small">Most Improved Operator</span><div>${esc(c.area)}</div></div></li>`).join("")}</ul>` : '<p class="small">None yet. Be the first.</p>'}</div></div></section>`;
+}
+
+const isSpare = (z) => String(z || "").trim().toLowerCase() === "spare";
+const oomZones = () => S.settings.zones.filter((z) => !isSpare(z));
+function viewMonth() {
+  const cards = [];
+  for (const z of oomZones()) for (const sh of S.settings.shifts) {
+    const w = S.oom.find((x) => x.month === M && x.zone === z && x.shift === sh);
+    const key = z + "|" + sh;
+    if (w) {
+      const n = opName(w.op);
+      cards.push(`<div class="card win"><div class="tag">${esc(z)} · ${esc(sh)} shift</div><div class="name">${esc(n)}</div>
+      <div class="row">${certBtn("Operator of the Month", n, z + " · " + sh + " shift", M)}
+      ${isAdmin() ? delBtn("oom|" + w.id, "Change winner") : ""}</div>
+      ${`<div class="script">${esc(radioScript(n))}</div>`}</div>`);
+    } else {
+      const noms = S.noms.filter((x) => x.prog === "oom" && x.month === M && op(x.op) && op(x.op).zone === z && op(x.op).shift === sh);
+      cards.push(`<div class="card"><div class="tag">${esc(z)} · ${esc(sh)} shift</div><div class="name" style="color:var(--mute)">No winner yet</div>
+      ${noms.length ? `<ul class="list">${noms.map((x) => `<li><div><strong>${esc(opName(x.op))}</strong> <span class="small">nominated by ${esc(x.by)}</span><div>${esc(x.reason)}</div>${critTags(x.crit)}</div>${isAdmin() ? `<button class="pri" data-act="pick-oom" data-key="${esc(key)}" data-op="${esc(x.op)}">Select</button>` : ""}</li>`).join("")}</ul>` : '<p class="small">No nominations for this slot yet.</p>'}
+      ${isAdmin() ? `<div class="row"><select data-role="pick" aria-label="Pick from roster" style="flex:1 1 180px">${opOptions("", (o) => (o.zone === z || isSpare(o.zone)) && o.shift === sh)}</select><button data-act="pick-oom" data-key="${esc(key)}">Select</button></div>` : '<p class="small">The winner is announced here once selected.</p>'}</div>`);
+    }
+  }
+  const done = S.oom.filter((x) => x.month === M).length, total = oomZones().length * S.settings.shifts.length;
+  return `<section><h2>Operator of the Month · ${esc(mLabel(M))}</h2><p class="lead">One winner per zone and shift. ${done} of ${total} picked so far this month.</p>${noRoster()}
+  <div class="grid">${cards.join("")}</div></section><section><div class="card how"><h3>How it works</h3><ol class="steps"><li><strong>Supervisors nominate.</strong> All month long, supervisors recognize operators who stand out for safety, professionalism, teamwork and going above and beyond.</li><li><strong>One winner per zone and shift.</strong> The program lead reviews every nomination and picks an Operator of the Month for each zone and shift.</li><li><strong>Winners get celebrated.</strong> Their name goes up right here with a congratulations message, plus a certificate, points in the standings and a permanent spot on the Wall of Fame.</li></ol></div></section>`;
+}
+
+function viewChair() {
+  const last = S.chair.find((x) => x.month === shift(M, -1));
+  const cur = S.chair.find((x) => x.month === M);
+  let main;
+  if (cur && !isAdmin()) {
+    main = `<div class="card win"><div class="tag">In the chair · ${esc(mLabel(M))}</div><div class="name">${esc(opName(cur.op))}</div><div class="row" style="margin-top:0;margin-bottom:8px">${certBtn("The Boss's Chair", opName(cur.op), "", M)}</div>
+    ${cur.problem ? `<div class="small" style="margin-top:10px">The problem</div><div>${esc(cur.problem)}</div>` : ""}
+    ${cur.solution ? `<div class="small" style="margin-top:10px">Proposed solution</div><div>${esc(cur.solution)}</div>` : ""}
+    <div class="small" style="margin-top:10px">Management decision</div><div><strong>${esc(cur.decision || "Pending")}</strong></div>
+    ${cur.explain ? `<div class="small" style="margin-top:10px">Explanation</div><div>${esc(cur.explain)}</div>` : ""}</div>`;
+  } else if (cur) {
+    main = `<div class="card win"><div class="tag">In the chair · ${esc(mLabel(M))}</div><div class="name">${esc(opName(cur.op))}</div><div class="row" style="margin-top:0;margin-bottom:8px">${certBtn("The Boss's Chair", opName(cur.op), "", M)}</div>
+    <form data-form="chair-session" data-id="${esc(cur.id)}"><label>The problem<textarea name="problem">${esc(cur.problem)}</textarea></label>
+    <label>Their proposed solution<textarea name="solution">${esc(cur.solution)}</textarea></label>
+    <div class="f2"><label>Management decision<select name="decision">${["Pending", "Approved", "Trial", "Not approved"].map((d) => `<option${cur.decision === d ? " selected" : ""}>${d}</option>`).join("")}</select></label></div>
+    <label>Explanation given to the operator<textarea name="explain" placeholder="Why it was approved, trialed, or not. Every idea gets a direct answer.">${esc(cur.explain)}</textarea></label>
+    <div class="row"><button class="pri">Save session notes</button>${delBtn("chair|" + cur.id, "Change operator")}</div></form></div>`;
+  } else {
+    const counts = {};
+    S.noms.filter((x) => x.prog === "chair" && x.month === M).forEach((x) => { (counts[x.op] = counts[x.op] || []).push(x); });
+    const ranked = Object.entries(counts).sort((a, b) => b[1].length - a[1].length);
+    main = `<div class="card"><div class="tag">${esc(mLabel(M))}</div><div class="name" style="color:var(--mute)">Chair is open</div>
+    ${last ? `<p class="small">Last month: <strong>${esc(opName(last.op))}</strong>. They can't take the chair two months in a row.</p>` : ""}
+    ${ranked.length ? `<ul class="list">${ranked.map(([id, list]) => { const blocked = last && last.op === id; return `<li><div><strong>${esc(opName(id))}</strong> <span class="small">${list.length} nomination${list.length > 1 ? "s" : ""}</span>${list.map((x) => `<div class="small">“${esc(x.reason)}” · ${esc(x.by)}</div>`).join("")}${blocked ? '<div class="warn">Not eligible: held the chair last month</div>' : ""}</div>${blocked || !isAdmin() ? "" : `<button class="pri" data-act="pick-chair" data-op="${esc(id)}">Seat them</button>`}</li>`; }).join("")}</ul>` : '<p class="small">No nominations yet this month.</p>'}
+    ${isAdmin() ? `<div class="row"><select data-role="pick" aria-label="Pick from roster" style="flex:1 1 180px">${opOptions("", (o) => !last || o.id !== last.op)}</select><button data-act="pick-chair">Seat from roster</button></div>` : ""}</div>`;
+  }
+  const hist = S.chair.slice().sort((a, b) => b.month.localeCompare(a.month));
+  return `<section><h2>The Boss's Chair</h2><p class="lead">Each month one operator brings a problem and a proposed fix straight to management, and always gets a direct answer. Earned through attendance, professionalism, safety, teamwork, going above and beyond, attitude, and improving IMAP. Supervisor nominations count. Nobody sits twice in a row.</p>${noRoster()}
+  <div class="two"><div>${main}</div><div class="card"><h3>Nominations</h3><p class="small">Supervisors nominate for the chair on the <a href="/supervisor.html#nominate">Nominate</a> tab in the Supervisor Panel. The operator with the most nominations rises to the top here.</p></div></div></section>
+  <section><h3>Chair history</h3>${hist.length ? `<div class="scroll"><table><thead><tr><th>Month</th><th>Operator</th><th>Problem</th><th>Decision</th><th>Explanation</th></tr></thead><tbody>${hist.map((h) => `<tr><td style="white-space:nowrap">${esc(mLabel(h.month))}</td><td>${esc(opName(h.op))}</td><td>${esc(h.problem)}</td><td><strong>${esc(h.decision || "Pending")}</strong></td><td>${esc(h.explain)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="small">No sessions yet.</p>'}</section>`;
+}
+
+const ET = "America/New_York";
+const fmtRel = (iso) => new Date(iso).toLocaleString("en-US", { timeZone: ET, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const weekOf = (iso) => new Date(iso).toLocaleDateString("en-US", { timeZone: ET, month: "long", day: "numeric" });
+const relOf = (s) => s.release || (s.month + "-01T10:30:00.000Z");
+function etMonday530(ymd) {
+  const [y, m, d] = ymd.split("-").map(Number);
+  for (const h of [9, 10, 11]) {
+    const t = new Date(Date.UTC(y, m - 1, d, h, 30));
+    const s = t.toLocaleTimeString("en-US", { timeZone: ET, hour: "2-digit", minute: "2-digit", hour12: false });
+    if (s === "05:30") return t.toISOString();
+  }
+  return new Date(Date.UTC(y, m - 1, d, 10, 30)).toISOString();
+}
+function nextMondayYmd(afterIso) {
+  const base = afterIso ? new Date(new Date(afterIso).getTime() + 86400000) : new Date();
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: ET, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short" }).formatToParts(base).map((x) => [x.type, x.value]));
+  const dow = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday);
+  const add = ((1 - dow + 7) % 7) || 7;
+  const t = new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day) + add));
+  return t.getUTCFullYear() + "-" + String(t.getUTCMonth() + 1).padStart(2, "0") + "-" + String(t.getUTCDate()).padStart(2, "0");
+}
+let draft = [], selIdx = -1, drag = null, ansText = "", roadLanes = 3, roadRamp = false, roadCurve = false;
+const ansOp = () => (myOp() ? myOp().id : "");
+const SCENE_TOOLS = [["truck", "IMAP truck"], ["cone", "Cone"], ["car", "Vehicle"], ["police", "Police"], ["fire", "Fire truck"], ["ems", "Ambulance"], ["flare", "Flare"], ["person", "Person"]];
+const SHAPES = {
+  truck: '<rect x="-30" y="-13" width="60" height="26" rx="4" fill="#f4c430" stroke="#1b1c1d" stroke-width="1.5"/><rect x="12" y="-11" width="16" height="22" rx="3" fill="#2b4a6b"/><rect x="-30" y="-13" width="8" height="26" fill="#ec2027"/><text x="-6" y="4" font-size="9" font-weight="800" text-anchor="middle" fill="#1b1c1d" font-family="Overpass,sans-serif">IMAP</text>',
+  car: '<rect x="-22" y="-11" width="44" height="22" rx="6" fill="#8a96a3" stroke="#1b1c1d" stroke-width="1.5"/><rect x="4" y="-9" width="10" height="18" rx="2" fill="#2b3a4b"/><rect x="-16" y="-9" width="8" height="18" rx="2" fill="#2b3a4b"/>',
+  police: '<rect x="-23" y="-11" width="46" height="22" rx="6" fill="#16181b" stroke="#000" stroke-width="1.5"/><rect x="-9" y="-11" width="16" height="22" fill="#fff"/><rect x="-4" y="-10" width="6" height="10" fill="#e11d2a"/><rect x="-4" y="0" width="6" height="10" fill="#1d4ed8"/><rect x="9" y="-9" width="9" height="18" rx="2" fill="#2b3a4b"/>',
+  fire: '<rect x="-38" y="-13" width="76" height="26" rx="3" fill="#c81e1e" stroke="#1b1c1d" stroke-width="1.5"/><rect x="20" y="-11" width="15" height="22" rx="2" fill="#2b3a4b"/><rect x="-32" y="-4" width="48" height="8" fill="#d9d9d9"/><path d="M-30 -4v8M-22 -4v8M-14 -4v8M-6 -4v8M2 -4v8M10 -4v8" stroke="#8a8f96" stroke-width="1.5"/><rect x="15" y="-12" width="3" height="24" fill="#fff"/>',
+  ems: '<rect x="-29" y="-12" width="58" height="24" rx="4" fill="#fff" stroke="#1b1c1d" stroke-width="1.5"/><rect x="-29" y="-2" width="58" height="4" fill="#ec2027"/><rect x="15" y="-10" width="11" height="20" rx="2" fill="#2b3a4b"/><path d="M-11 -8h4v-3h4v3h4v4h-4v3h-4v-3h-4z" fill="#ec2027"/>',
+  cone: '<polygon points="0,-9 7,7 -7,7" fill="#ff7a1a" stroke="#1b1c1d" stroke-width="1"/><rect x="-4" y="-1" width="8" height="3" fill="#fff"/>',
+  flare: '<circle r="9" fill="#ff3b30" opacity=".3"/><circle r="4" fill="#ff3b30"/>',
+  person: '<circle cx="0" cy="-6" r="4" fill="#1b1c1d"/><rect x="-4" y="-1" width="8" height="11" rx="3" fill="#d7ff3a" stroke="#1b1c1d" stroke-width="1"/>'
+};
+const BIG = { truck: 36, car: 30, police: 30, fire: 44, ems: 36 };
+function laneNames(n) {
+  if (n === 1) return ["Travel lane"];
+  if (n === 2) return ["Left lane", "Right lane"];
+  if (n === 3) return ["Left lane", "Center lane", "Right lane"];
+  return Array.from({ length: n }, (_, i) => i === 0 ? "Left lane" : i === n - 1 ? "Right lane" : "Lane " + (i + 1));
+}
+function curveSvg(lanes, ramp) {
+  const n = Math.max(1, Math.min(5, Number(lanes) || 3)), sh = 24, lh = n >= 4 ? 38 : 44;
+  const total = sh * 2 + lh * n, cx = 300, cy = 760, Rout = cy - (34 + (5 - n) * 18), Rin = Rout - total;
+  const yAt = (R, x) => cy - Math.sqrt(Math.max(0, R * R - (x - cx) * (x - cx)));
+  const arc = (R) => { const dx = Math.min(R - 1, 360); return `M ${cx - dx} ${yAt(R, cx - dx).toFixed(1)} A ${R} ${R} 0 0 1 ${cx + dx} ${yAt(R, cx + dx).toFixed(1)}`; };
+  const band = (R, w, c) => `<path d="${arc(R)}" stroke="${c}" stroke-width="${w}" fill="none"/>`;
+  const ang = (R, x) => (Math.asin(Math.max(-1, Math.min(1, (x - cx) / R))) * 180 / Math.PI).toFixed(1);
+  const label = (R, x, txt, extra) => { const y = (yAt(R, x) + 4).toFixed(1); return `<text x="${x}" y="${y}" transform="rotate(${ang(R, x)} ${x} ${y})"${extra || ""}>${txt}</text>`; };
+  let s = '<rect x="0" y="0" width="600" height="360" fill="#7fa865"/>';
+  if (ramp) {
+    const px = 300, py = yAt(Rin + sh / 2, px);
+    const rp = `M ${px} ${py.toFixed(1)} C ${px + 70} ${(py + 12).toFixed(1)}, ${px + 140} ${(py + 70).toFixed(1)}, ${px + 190} 385`;
+    s += `<path d="${rp}" stroke="#fff" stroke-width="50" fill="none"/><path d="${rp}" stroke="#4a4f55" stroke-width="44" fill="none"/>`;
+  }
+  s += band(Rout - sh / 2, sh, "#5c6168") + band(Rout - sh - (lh * n) / 2, lh * n, "#4a4f55") + band(Rin + sh / 2, sh, "#5c6168");
+  s += `<path d="${arc(Rout - sh)}" stroke="#f2c230" stroke-width="3" fill="none"/><path d="${arc(Rin + sh)}" stroke="#fff" stroke-width="3" fill="none"/>`;
+  for (let i = 1; i < n; i++) s += `<path d="${arc(Rout - sh - lh * i)}" stroke="#fff" stroke-width="2" stroke-dasharray="22 18" fill="none"/>`;
+  s += '<g font-family="Overpass,sans-serif" font-size="12" fill="#fff">';
+  s += label(Rout - sh / 2, 14, "Traffic flow →") + label(Rout - sh / 2, 586, "Left shoulder", ' text-anchor="end" opacity=".8"') + label(Rin + sh / 2, 14, "Right shoulder", ' opacity=".8"');
+  laneNames(n).forEach((nm, i) => { s += label(Rout - sh - lh * (i + 0.5), 14, nm, ' opacity=".55"'); });
+  if (ramp) s += `<text x="428" y="352" text-anchor="end" font-weight="700">Exit ramp</text>`;
+  return s + "</g>";
+}
+function roadSvg(lanes, ramp, curve) {
+  if (curve) return curveSvg(lanes, ramp);
+  const n = Math.max(1, Math.min(5, Number(lanes) || 3)), sh = 24, lh = 46;
+  const total = sh * 2 + lh * n;
+  const top = Math.max(14, Math.round((360 - total) / 2) - (ramp ? 34 : 0));
+  const eTop = top + sh, eBot = eTop + lh * n, bot = top + total;
+  const rp = `M 240 ${bot - 12} C 370 ${bot - 12}, 470 ${bot + 24}, 620 376`;
+  let s = '<rect x="0" y="0" width="600" height="360" fill="#7fa865"/>';
+  if (ramp) s += `<path d="${rp}" stroke="#fff" stroke-width="50" fill="none"/><path d="${rp}" stroke="#4a4f55" stroke-width="44" fill="none"/>`;
+  s += `<rect x="0" y="${top}" width="600" height="${total}" fill="#4a4f55"/><rect x="0" y="${top}" width="600" height="${sh}" fill="#5c6168"/><rect x="0" y="${eBot}" width="${ramp ? 290 : 600}" height="${sh}" fill="#5c6168"/>`;
+  s += `<line x1="0" y1="${eTop}" x2="600" y2="${eTop}" stroke="#f2c230" stroke-width="3"/><line x1="0" y1="${eBot}" x2="${ramp ? 320 : 600}" y2="${eBot}" stroke="#fff" stroke-width="3"/>`;
+  for (let i = 1; i < n; i++) s += `<line x1="0" y1="${eTop + lh * i}" x2="600" y2="${eTop + lh * i}" stroke="#fff" stroke-width="2" stroke-dasharray="22 18"/>`;
+  s += `<g font-family="Overpass,sans-serif" font-size="12" fill="#fff"><text x="10" y="${top + 16}">Traffic flow →</text><text x="590" y="${top + 16}" text-anchor="end" opacity=".8">Left shoulder</text><text x="10" y="${eBot + 16}" opacity=".8">Right shoulder</text>`;
+  laneNames(n).forEach((nm, i) => { s += `<text x="10" y="${eTop + lh * i + lh / 2 + 4}" opacity=".55">${nm}</text>`; });
+  if (ramp) s += `<text x="595" y="${Math.min(352, bot + 30)}" text-anchor="end" font-weight="700">Exit ramp</text>`;
+  return s + "</g>";
+}
+function cleanScene(v) {
+  let a = null;
+  try { a = typeof v === "string" ? JSON.parse(v || "[]") : v; } catch (e) { a = []; }
+  const obj = Array.isArray(a) ? { lanes: 3, ramp: false, items: a } : (a || {});
+  const items = (Array.isArray(obj.items) ? obj.items : []).filter((i) => i && SHAPES[i.t]).slice(0, 80).map((i) => ({ t: i.t, x: Math.max(0, Math.min(600, Number(i.x) || 0)), y: Math.max(0, Math.min(360, Number(i.y) || 0)), r: (Number(i.r) || 0) % 360 }));
+  return { lanes: Math.max(1, Math.min(5, Number(obj.lanes) || 3)), ramp: !!obj.ramp, curve: !!obj.curve, items };
+}
+function sceneInner(items, editable, lanes, ramp, curve) {
+  return roadSvg(lanes, ramp, curve) + items.map((i, n) => `<g data-idx="${n}" transform="translate(${i.x} ${i.y}) rotate(${i.r})"${editable ? ' style="cursor:grab"' : ""}>${editable && n === selIdx ? `<circle r="${BIG[i.t] || 15}" fill="rgba(255,255,255,.15)" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/>` : ""}${SHAPES[i.t]}</g>`).join("");
+}
+const sceneView = (json) => { const sc = cleanScene(json); return sc.items.length ? `<svg class="scene scene-sm" viewBox="0 0 600 360" role="img" aria-label="Scene diagram">${sceneInner(sc.items, false, sc.lanes, sc.ramp, sc.curve)}</svg>` : ""; };
+function roadControls() {
+  return `<span class="small" style="font-weight:600">Road:</span>${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-scene="lanes" data-n="${n}" aria-pressed="${n === roadLanes}" class="${n === roadLanes ? "on" : ""}">${n} lane${n > 1 ? "s" : ""}</button>`).join("")}<button type="button" data-scene="ramp" aria-pressed="${roadRamp}" class="${roadRamp ? "on" : ""}">${roadRamp ? "✓ Exit ramp" : "+ Exit ramp"}</button><button type="button" data-scene="curve" aria-pressed="${roadCurve}" class="${roadCurve ? "on" : ""}">${roadCurve ? "✓ Curve" : "+ Curve"}</button>`;
+}
+function sceneEditor() {
+  return `<div class="scene-tools" id="scene-road">${roadControls()}</div>
+  <div class="scene-tools">${SCENE_TOOLS.map(([k, l]) => `<button type="button" data-scene="add" data-kind="${k}">+ ${l}</button>`).join("")}</div>
+  <svg id="scene-svg" class="scene" viewBox="0 0 600 360" role="img" aria-label="Scene diagram you can edit">${sceneInner(draft, true, roadLanes, roadRamp, roadCurve)}</svg>
+  <div class="scene-tools"><button type="button" data-scene="rotate">Rotate</button><button type="button" data-scene="delete">Remove</button><button type="button" data-scene="clear">Clear all</button></div>
+  <p class="small" style="margin:6px 0 0">Pick the road, tap a button to add something, drag to move it, and tap an item to select it before Rotate or Remove.</p>`;
+}
+function drawScene() {
+  const svg = document.getElementById("scene-svg");
+  if (svg) svg.innerHTML = sceneInner(draft, true, roadLanes, roadRamp, roadCurve);
+  const rc = document.getElementById("scene-road");
+  if (rc) rc.innerHTML = roadControls();
+}
+function svgPt(svg, e) { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
+function answerForm(s) {
+  if (!S.ops.length) return '<p class="note" style="margin-top:14px">The answer form will show up here once supervisors add the crew to the roster.</p>';
+  const me = ansOp();
+  return `<div class="answer"><h3 style="margin-top:14px">Your answer</h3><form data-form="answer" data-s="${esc(s.id)}">${myOp() ? `<input type="hidden" name="op" value="${esc(myOp().id)}"><p class="small signed-as">Answering as <strong>${esc(myOp().name)}</strong></p>` : '<p class="note">Only operators on the roster can answer the Skill Challenge.</p>'}
+  <label>How would you handle it?<textarea name="text" required rows="5" placeholder="Where you'd position your truck, how you'd set your cones and taper, how you'd protect the scene and manage traffic">${esc(ansText)}</textarea></label>
+  <details class="scene-box"${draft.length ? " open" : ""}><summary>Draw the scene (optional)</summary>${sceneEditor()}</details>
+  <button class="pri">Submit my answer</button></form><p class="small">Only supervisors see your answer. The best ones get a shout-out here.</p></div>`;
+}
+const scoreForm = (r) => `<form data-form="score" data-id="${esc(r.id)}" class="row" style="margin-top:8px;align-items:end"><label style="width:110px">Score<input name="score" type="number" min="1" max="10" inputmode="numeric" value="${r.score ?? ""}"></label><label style="flex:1 1 140px">Judge<input name="judge" value="${esc(r.judge)}"></label><button>Save score</button></form>`;
+function showNotice(name) {
+  let w = document.getElementById("notice");
+  if (!w) { w = document.createElement("div"); w.id = "notice"; w.className = "notice-wrap"; document.body.appendChild(w); }
+  w.hidden = false;
+  w.innerHTML = `<div class="notice" role="dialog" aria-modal="true" aria-labelledby="notice-h"><div class="notice-badge">✓</div><h3 id="notice-h">Score saved</h3><p>Be sure to reach out to <strong>${esc(name)}</strong> and let them know how they did!</p><p class="small">A quick word about what they got right and what to tighten up goes a long way.</p><button class="pri" data-notice="close">Got it</button></div>`;
+  const btn = w.querySelector("button");
+  if (btn) btn.focus();
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-notice]");
+  if (b || e.target.id === "notice") { const w = document.getElementById("notice"); if (w) w.hidden = true; }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") { const w = document.getElementById("notice"); if (w) w.hidden = true; } });
+function showSent(name) {
+  let w = document.getElementById("notice");
+  if (!w) { w = document.createElement("div"); w.id = "notice"; w.className = "notice-wrap"; document.body.appendChild(w); }
+  w.hidden = false;
+  w.innerHTML = `<div class="notice" role="dialog" aria-modal="true" aria-labelledby="notice-h"><div class="notice-badge">✓</div><h3 id="notice-h">Response submitted</h3><p>Thanks, <strong>${esc(name)}</strong>! Your response has been submitted. Please wait for a supervisor to score it.</p><p class="small">The best answers get a shout-out right here on the board.</p><button class="pri" data-notice="close">Got it</button></div>`;
+  const btn = w.querySelector("button");
+  if (btn) btn.focus();
+}
+function scenCard(s, isCur) {
+
+  const rs = s.resp.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+  const shown = MODE !== "main" ? rs : rs.filter((r) => r.shout);
+  return `<div class="card${isCur ? " win" : ""}" style="margin-bottom:16px"><div class="tag">${isCur ? "This week's question · " : ""}Week of ${esc(weekOf(relOf(s)))}</div><h3 style="margin-top:4px">${esc(s.title)}</h3><p>${esc(s.text)}</p>
+    ${shown.length ? `${MODE !== "main" ? "" : '<div class="tag" style="margin-top:6px">Top answers</div>'}<ul class="list">${shown.map((r) => `<li><div><strong>${esc(opName(r.op))}</strong>${r.shout ? ' <span class="ok">· Shout-out</span>' : ""}<div style="white-space:pre-wrap">${esc(r.text)}</div>${r.diagram ? sceneView(r.diagram) : ""}<div class="small">${r.judge ? "Judged by " + esc(r.judge) : ""}</div>${MODE !== "main" ? scoreForm(r) : ""}
+      <div class="row">${isAdmin() ? `<button data-act="shout" data-id="${esc(r.id)}" data-on="${r.shout ? 0 : 1}">${r.shout ? "Remove shout-out" : "Give shout-out"}</button>` : ""}${r.shout ? `<button class="ghost" data-act="copy" data-text="${esc(shoutScript("skill", opName(r.op), s.title))}">Copy shout-out</button>` : ""}${isAdmin() ? delBtn("resp|" + r.id, "Delete") : ""}</div></div><div class="score">${r.score ?? "–"}<span class="small">/10</span></div></li>`).join("")}</ul>` : (MODE !== "main" ? '<p class="small">No responses yet.</p>' : '<p class="small">Top answers will be shared here after judging.</p>')}
+    ${isCur && MODE === "main" ? answerForm(s) : ""}
+    ${isAdmin() ? `<div class="row">${delBtn("scen|" + s.id, "Delete question")}</div>` : ""}</div>`;
+}
+function viewSkills() {
+  const now = Date.now();
+  const all = S.scen.slice().sort((a, b) => relOf(b).localeCompare(relOf(a)));
+  const live = all.filter((s) => new Date(relOf(s)).getTime() <= now);
+  const upcoming = all.filter((s) => new Date(relOf(s)).getTime() > now).reverse();
+  const cur = live[0], past = live.slice(1), next = upcoming[0];
+  const lastIso = all.length ? relOf(all[0]) : null;
+  const defDate = nextMondayYmd(lastIso && new Date(lastIso).getTime() > now ? lastIso : null);
+  const side = isAdmin()
+    ? `<div class="card"><h3>Upcoming questions (${upcoming.length})</h3><p class="small">Only you can see these. Each one goes live on its Monday at 5:30 AM.</p>${upcoming.length ? `<ul class="list">${upcoming.map((s) => `<li><div><strong>${esc(s.title)}</strong><div class="small">${esc(fmtRel(relOf(s)))}</div></div>${delBtn("scen|" + s.id, "Delete")}</li>`).join("")}</ul>` : '<p class="small">The queue is empty. Schedule the next one below.</p>'}
+      <form data-form="scen" style="margin-top:18px"><h3>Schedule a question</h3><label>Title<input name="title" required placeholder="e.g. Overturned car, left lane, nighttime rain"></label><label>The situation<textarea name="text" required placeholder="Time of day, traffic, road layout, hazards, who's on scene"></textarea></label><label>Release Monday (goes live at 5:30 AM)<input name="release" type="date" required value="${esc(defDate)}"></label><button class="pri">Schedule question</button></form></div>`
+    : MODE === "sup" ? `<div class="card"><h3>Judging tips</h3><p class="small">Score on safe truck positioning, cone setup and taper, protecting the scene and the people in it, and traffic control. Shout-outs are picked by the program lead.</p></div>` : `<div class="card"><h3>How it works</h3><p class="small">Every Monday at 5:30 AM a new roadway scenario goes up here. Answer it right on this page: say how you'd position your truck, set cones, protect the scene and manage traffic, and draw the scene if you'd like. Judges score the responses, and the best ones get a shout-out so everyone can learn from them.</p>${next ? `<p class="small"><strong>Next question:</strong> ${esc(fmtRel(relOf(next)))}</p>` : ""}</div>`;
+  return `<section>${MODE === "admin" ? '<h2>Skill shout-outs</h2><p class="lead">Give the best answers a shout-out. Those show on the main board for everyone to learn from.</p>' : MODE === "sup" ? '<h2>Skill judging</h2><p class="lead">Operators\' answers show up here as they come in. Score each one from 1 to 10. Only shout-out answers show on the main board.</p>' : '<h2>Roadway Skill Challenge</h2><p class="lead">A new question every Monday at 5:30 AM.</p>'}
+  <div class="two"><div>${cur ? scenCard(cur, true) : `<div class="card"><p>${next ? "The first question goes live " + esc(fmtRel(relOf(next))) + "." : "No question has been posted yet."}</p></div>`}
+  ${past.length ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">Past weeks (${past.length})</summary>${past.map((s) => scenCard(s, false)).join("")}</details>` : ""}</div>
+  ${side}</div></section>`;
+}
+function viewComeback() {
+  const list = S.cb.filter((c) => c.month === M);
+  return `<section><h2>Most Improved Operator · ${esc(mLabel(M))}</h2><p class="lead">Recognizes the biggest improvement over last month, so newer operators and anyone working to get better have a real shot at winning.</p>${noRoster()}
+  <div class="two"><div>${list.length ? `<ul class="list" style="margin:0">${list.map((c) => `<li class="${c.win ? "card win" : ""}" style="${c.win ? "padding:14px" : ""}"><div><strong style="font-size:19px">${esc(opName(c.op))}</strong>${c.win ? ' <span class="ok">· Winner</span>' : ""}<div class="small">${esc(c.area)}</div>
+    <div class="f2" style="margin-top:8px"><div><div class="small">Last month</div>${esc(c.before)}</div><div><div class="small">This month</div>${esc(c.after)}</div></div>
+    <div class="row">${isAdmin() ? `<button class="${c.win ? "ghost" : "pri"}" data-act="cb-win" data-id="${esc(c.id)}">${c.win ? "Remove winner" : "Pick as winner"}</button>` : ""}${c.win ? certBtn("Most Improved Operator", opName(c.op), c.area, c.month) : ""}${c.win ? `<button data-act="copy" data-text="${esc(shoutScript("cb", opName(c.op), c.area.toLowerCase()))}">Copy shout-out</button>` : ""}${isAdmin() ? delBtn("cb|" + c.id, "Delete") : ""}</div></div></li>`).join("")}</ul>` : '<div class="card"><p class="small">No candidates yet this month.</p></div>'}</div>
+  <div class="card how"><h3>How it works</h3><ol class="steps"><li><strong>Progress gets noticed.</strong> Supervisors nominate operators who've made real strides since last month.</li><li><strong>Before and after.</strong> The program lead compares where they were with where they are now and picks the month's Most Improved Operator.</li><li><strong>Hard work pays off.</strong> The winner earns a certificate, points in the standings and a spot on the Wall of Fame.</li></ol></div></div></section>`;
+}
+
+function standings(year) {
+  const P = S.settings.points, m = {};
+  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0 }; r[k]++; r.total += n; };
+  S.oom.filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "oom", P.oom));
+  S.scen.filter((x) => x.month.startsWith(year)).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => add(r.op, "skill", P.skill)));
+  S.cb.filter((x) => x.win && x.month.startsWith(year)).forEach((x) => add(x.op, "comeback", P.comeback));
+  S.noms.filter((x) => (x.month || "").startsWith(year)).forEach((x) => add(x.op, "nom", P.nom));
+  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
+  return Object.values(m).sort((a, b) => b.total - a.total);
+}
+function viewStandings() {
+  const y = M.slice(0, 4), rows = standings(y), max = rows[0]?.total || 1, P = S.settings.points;
+  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination" };
+  if (!supOk()) return viewLocked("standings");
+  return `<section><h2>${esc(y)} standings</h2><p class="lead">Points: Operator of the Month ${P.oom}, Skill shout-out ${P.skill}, Most Improved win ${P.comeback}, each nomination received ${P.nom}.</p>
+  ${rows.length ? `<div class="grid">${rows.map((r, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><strong style="font-size:18px">${i + 1}. ${esc(opName(r.id))}</strong><span class="score">${r.total}</span></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div><div class="small" style="margin-top:6px">${[...Object.keys(lab).filter((k) => r[k]).map((k) => `${lab[k]} ×${r[k]}`), ...(r.adjPts ? [`Adjustments ${r.adjPts > 0 ? "+" : ""}${r.adjPts}`] : [])].join(" · ")}</div></div>`).join("")}</div>` : '<p class="small">No points yet this year.</p>'}</section>
+  <section class="two"><div class="card"><h3>Roster (${S.ops.length})</h3>${S.ops.length ? `<ul class="list">${S.ops.slice().sort((a, b) => a.name.localeCompare(b.name)).map((o) => rosterLi("op", o)).join("")}</ul>` : '<p class="small">No operators yet. Add your first one below.</p>'}
+  <form data-form="op" style="margin-top:14px"><div class="f2"><label>Name<input name="name" required></label><label>Zone<select name="zone">${S.settings.zones.map((z) => `<option>${esc(z)}</option>`).join("")}</select></label><label>Shift<select name="shift">${S.settings.shifts.map((z) => `<option>${esc(z)}</option>`).join("")}</select></label></div><button class="pri">Add operator</button></form></div>
+  <div class="card"><h3>Settings</h3><form data-form="settings"><label>Zones (comma separated)<input name="zones" value="${esc(S.settings.zones.join(", "))}"></label><label>Shifts (comma separated)<input name="shifts" value="${esc(S.settings.shifts.join(", "))}"></label>
+  <div class="f2">${Object.keys(lab).map((k) => `<label>${lab[k]} pts<input type="number" min="0" name="p_${k}" value="${P[k]}"></label>`).join("")}</div><label>Nominations close on day (of each month)<input type="number" min="1" max="31" name="deadline" value="${esc(S.settings.deadline)}"></label><button class="pri">Save settings</button></form>
+  </div></section>`;
+}
+
+function render() {
+  if (AUTH !== "ok") { root.innerHTML = viewAuth(); return; }
+  const t = tab();
+  let body;
+  if (!S) body = loadError ? `<div class="card empty"><p>${esc(loadError)}</p><button class="pri" data-act="refresh">Try again</button></div>` : '<div class="card empty"><p>Loading the board…</p></div>';
+  else if (notInvited()) body = viewNotInvited();
+  else if (needsProfile() || editingProfile) body = viewProfile();
+  else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
+  else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
+  <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
+  <nav class="tabs" aria-label="Programs">${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? "" : TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}</a>`).join("")}</nav></header><div class="chev"></div>
+  <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
+  if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
+}
+function setStatus(s) { status = s ? "· " + s : ""; const el = document.getElementById("status"); if (el) el.textContent = status; }
+
+/* ---------- actions ---------- */
+function slot(key) { const [z, sh] = key.split("|"); return { z, sh }; }
+root.addEventListener("click", (e) => {
+  pendingPop = null;
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const a = b.dataset.act, key = b.dataset.key;
+  const setM = (m) => { M = m; try { sessionStorage.setItem("imap-month", M); } catch (_) {} openScript = null; render(); };
+  if (a === "mprev") return setM(shift(M, -1));
+  if (a === "mnext") return setM(shift(M, 1));
+  if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
+  if (!S) return;
+  if (a === "admin") { showAdmin = !showAdmin; return render(); }
+  if (a === "admin-lock") { adminHash = ""; try { sessionStorage.removeItem("imap-admin"); } catch (_) {} return render(); }
+  if (["pick-oom", "announce", "pick-chair", "shout", "cb-win"].includes(a) && !isAdmin()) return;
+  if (a === "del" && /^(oom|chair|resp|cb|scen)\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^op\|/.test(key || "") && !supOk()) return;
+  if (a === "del" && /^sup\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^msg\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^sug\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^kudo\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^adj\|/.test(key || "") && !isAdmin()) return;
+  if (a === "chat-refresh") { setStatus("Checking…"); return pollChat().then(() => setStatus("Up to date")); }
+  if (a === "cert") { showCert(b.dataset); return; }
+  if (a === "panel-lock") { supHash = ""; adminHash = ""; try { sessionStorage.removeItem("imap-sup"); sessionStorage.removeItem("imap-admin"); } catch (_) {} return render(); }
+  if (a === "edit") { editId = key; return render(); }
+  if (a === "edit-cancel") { editId = null; return render(); }
+  if (a === "lock") { supHash = ""; try { sessionStorage.removeItem("imap-sup"); } catch (_) {} return render(); }
+  if (a === "script") { openScript = openScript === key ? null : key; return render(); }
+  if (a === "copy") {
+    const t = b.dataset.text;
+    const fallback = () => { const ta = document.createElement("textarea"); ta.value = t; b.after(ta); ta.select(); b.textContent = "Select and copy the text below"; };
+    try { navigator.clipboard.writeText(t).then(() => { b.textContent = "Copied"; setTimeout(() => { b.textContent = "Copy"; }, 1500); }, fallback); } catch (_) { fallback(); }
+    return;
+  }
+  if (a === "del") {
+    if (confirmKey !== key) { confirmKey = key; b.textContent = "Tap again to confirm"; return; }
+    const [kind, id] = key.split("|");
+    return save(async () => {
+      if (kind === "op") { await removeItem(C.ops, id); S.ops = S.ops.filter((o) => o.id !== id); }
+      else if (kind === "oom") { await removeItem(C.oom, id); S.oom = S.oom.filter((x) => x.id !== id); }
+      else if (kind === "chair") { await removeItem(C.chair, id); S.chair = S.chair.filter((x) => x.id !== id); }
+      else if (kind === "scen") {
+        const s = S.scen.find((x) => x.id === id);
+        for (const r of (s ? s.resp : [])) await removeItem(C.resp, r.id);
+        await removeItem(C.scen, id); S.scen = S.scen.filter((x) => x.id !== id);
+      }
+      else if (kind === "resp") { await removeItem(C.resp, id); S.scen.forEach((s) => { s.resp = s.resp.filter((r) => r.id !== id); }); }
+      else if (kind === "nom") { const nk = (S.noms.find((x) => x.id === id) || {}).kudo; if (nk) { await removeItem(C.kudo, nk); S.kudos = S.kudos.filter((x) => x.id !== nk); } await removeItem(C.noms, id); S.noms = S.noms.filter((x) => x.id !== id); }
+      else if (kind === "adj") { await removeItem(C.adj, id); S.adj = S.adj.filter((x) => x.id !== id); }
+      else if (kind === "kudo") { await removeItem(C.kudo, id); S.kudos = S.kudos.filter((x) => x.id !== id); }
+      else if (kind === "sug") { await removeItem(C.sug, id); S.sug = S.sug.filter((x) => x.id !== id); }
+      else if (kind === "sup") { await removeItem(C.sup, id); S.sups = S.sups.filter((x) => x.id !== id); }
+      else if (kind === "msg") { await removeItem(C.chat, id); S.chat = S.chat.filter((x) => x.id !== id); }
+      else if (kind === "cb") { const ck = (S.cb.find((x) => x.id === id) || {}).kudo; if (ck) { await removeItem(C.kudo, ck); S.kudos = S.kudos.filter((x) => x.id !== ck); } await removeItem(C.cb, id); S.cb = S.cb.filter((x) => x.id !== id); }
+    }, "Removed");
+  }
+  if (a === "pick-oom") {
+    const id = b.dataset.op || b.parentNode.querySelector("[data-role=pick]")?.value;
+    if (!id) return;
+    const { z, sh } = slot(key);
+    return save(async () => {
+      for (const old of S.oom.filter((x) => x.month === M && x.zone === z && x.shift === sh)) await removeItem(C.oom, old.id);
+      S.oom = S.oom.filter((x) => !(x.month === M && x.zone === z && x.shift === sh));
+      const it = await insertItem(C.oom, { month: M, zone: z, shift: sh, operatorId: id, announced: false, announcedBy: "" });
+      S.oom.push({ id: it._id, month: M, zone: z, shift: sh, op: id, announced: false, by: "" });
+      openScript = key;
+    }, "Winner saved");
+  }
+  if (a === "announce") {
+    const w = S.oom.find((x) => x.id === b.dataset.id);
+    if (!w) return;
+    const on = b.dataset.on === "1";
+    const by = on ? (b.parentNode.querySelector("[data-role=by]")?.value || "") : "";
+    return save(async () => { await patchItemFields(C.oom, w.id, { announced: on, announcedBy: by }); w.announced = on; w.by = by; });
+  }
+  if (a === "pick-chair") {
+    const id = b.dataset.op || b.parentNode.querySelector("[data-role=pick]")?.value;
+    if (!id) return;
+    const last = S.chair.find((x) => x.month === shift(M, -1));
+    if (last && last.op === id) return;
+    return save(async () => {
+      const it = await insertItem(C.chair, { month: M, operatorId: id, problem: "", solution: "", decision: "Pending", explanation: "" });
+      S.chair.push({ id: it._id, month: M, op: id, problem: "", solution: "", decision: "Pending", explain: "" });
+    }, "Seated");
+  }
+  if (a === "shout") {
+    const on = b.dataset.on === "1";
+    let rr = null, sc = null;
+    S.scen.forEach((s) => s.resp.forEach((r) => { if (r.id === b.dataset.id) { rr = r; sc = s; } }));
+    if (!rr) return;
+    return save(async () => {
+      const fields = { shoutOut: on };
+      if (on && !rr.kudo) {
+        const k = { fromName: "Program lead", toName: opName(rr.op), message: `Roadway Skill Challenge shout-out! Great answer to "${sc.title}". A great example for everyone out there.`, postedAt: new Date().toISOString() };
+        const it = await insertItem(C.kudo, k);
+        fields.kudoId = it._id;
+        rr.kudo = it._id;
+        S.kudos.unshift({ id: it._id, from: k.fromName, to: k.toName, text: k.message, at: k.postedAt });
+      } else if (!on && rr.kudo) {
+        await removeItem(C.kudo, rr.kudo);
+        S.kudos = S.kudos.filter((x) => x.id !== rr.kudo);
+        fields.kudoId = "";
+        rr.kudo = "";
+      }
+      await patchItemFields(C.resp, rr.id, fields);
+      rr.shout = on;
+    }, on ? "Shout-out given and posted to Kudos" : "Shout-out removed");
+  }  if (a === "cb-win") {
+    const c = S.cb.find((x) => x.id === b.dataset.id);
+    if (!c) return;
+    const nw = !c.win;
+    return save(async () => {
+      for (const x of S.cb.filter((x) => x.month === M && x.win && x.id !== c.id)) { await patchItemFields(C.cb, x.id, { winner: false }); x.win = false; }
+      await patchItemFields(C.cb, c.id, { winner: nw }); c.win = nw;
+    });
+  }
+});
+
+root.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!S) return;
+  const f = e.target, d = new FormData(f), g = (k) => String(d.get(k) || "").trim(), kind = f.dataset.form;
+  try { pendingPop = POPS[kind] ? POPS[kind](d, g, f) : null; } catch (_) { pendingPop = null; }
+  if (kind === "admin") {
+    sha(g("code")).then((h) => {
+      if (h === S.settings.adminHash) { adminHash = h; showAdmin = false; try { sessionStorage.setItem("imap-admin", h); } catch (_) {} setStatus("Admin unlocked"); render(); }
+      else setStatus("Wrong admin passcode");
+    });
+    return;
+  }
+  if (kind === "adj") {
+    if (!isAdmin()) return;
+    const pts = parseInt(g("pts"), 10);
+    if (!g("op") || isNaN(pts) || pts === 0) { setStatus("Enter a number of points other than 0"); return; }
+    const row = { operatorId: g("op"), points: pts, reason: g("reason"), month: M, createdAt: new Date().toISOString() };
+    return save(async () => { const it = await insertItem(C.adj, row); S.adj.unshift({ id: it._id, op: row.operatorId, pts, reason: row.reason, month: M, at: row.createdAt }); }, "Points adjusted");
+  }
+  if (kind === "pointvals") {
+    if (!isAdmin()) return;
+    const P = { ...S.settings.points };
+    for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
+    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom }); S.settings.points = P; }, "Point values saved");
+  }
+  if (kind === "sched") {
+    if (!isAdmin()) return;
+    const v = String(g("url") || "").trim();
+    if (!schedOpen(v)) { setStatus("Paste a link that starts with https://"); return; }
+    save(async () => { await patchItemFields(C.set, S.settings.id, { scheduleUrl: v }); S.settings.schedUrl = v; }, "Schedule link saved");
+    return;
+  }  if (kind === "access-admins") {
+    if (!isAdmin()) return;
+    const list = emailList(g("emails"));
+    const bad = list.filter((x) => !x.endsWith("@incidentclear.com"));
+    if (!list.length || bad.length) { pendingPop = null; setStatus(bad.length ? "Only @incidentclear.com emails can be admins" : "Add at least one email"); return; }
+    if (!list.includes(ME.email)) { pendingPop = null; setStatus("Keep your own email on the list so you don't lock yourself out"); return; }
+    save(async () => { await patchItemFields(C.set, S.settings.id, { adminEmails: list.join(", ") }); S.settings.adminEmails = list.join(", "); }, "Admin emails saved");
+    return;
+  }
+  if (kind === "sup-email") {
+    if (!isAdmin()) return;
+    const v = g("email").toLowerCase(), o = S.sups.find((x) => x.id === f.dataset.id);
+    if (!o) return;
+    if (v && !v.endsWith("@incidentclear.com")) { pendingPop = null; setStatus("Use an @incidentclear.com email"); return; }
+    save(async () => { await patchItemFields(C.sup, o.id, { email: v }); o.email = v; }, v ? "Email saved" : "Email removed");
+    return;
+  }  if (kind === "profile") {
+    const first = g("first"), last = g("last"), unit = g("unit").replace(/^#\s*/, "");
+    if (!first || !last || !unit) { pendingPop = null; setStatus("Fill in your first name, last name and unit number"); return; }
+    const name = first + " " + last;
+    let o = myOp();
+    if (!o) {
+      const sup = S.sups.find((x) => !x.email && low(x.name) === low(name));
+      if (sup) { pendingPop = null; profileNote = "You're on the supervisor list. Ask the program lead to add " + ME.email + " under Admin Panel → Access, then reload this page."; render(); return; }
+      const free = S.ops.filter((x) => !x.email);
+      const sameUnit = (x) => x.unit && low(x.unit) === low(unit);
+      o = free.find((x) => sameUnit(x) && low(x.name).endsWith(low(last)))
+        || free.find((x) => sameUnit(x) && low(x.name).startsWith(low(first) + " "))
+        || free.find((x) => low(x.name) === low(name))
+        || null;
+    }
+    const fields = { name, firstName: first, lastName: last, unit, email: ME.email };
+    const target = o;
+    save(async () => {
+      if (target) { await patchItemFields(C.ops, target.id, fields); Object.assign(target, { name, first, last, unit, email: ME.email }); }
+      else { const it = await insertItem(C.ops, { ...fields, zone: "Unassigned", shift: "Unassigned" }); S.ops.push({ id: it._id, name, first, last, unit, email: ME.email, zone: "Unassigned", shift: "Unassigned" }); }
+      editingProfile = false; profileNote = "";
+    }, "Profile saved");
+    return;
+  }  if (kind === "acct-create") {
+    if (!isAdmin()) return;
+    pendingPop = null;
+    const email = g("email").toLowerCase(), first = g("first"), last = g("last"), pw = String(d.get("password") || "");
+    if (!email.endsWith("@incidentclear.com")) { setStatus("Use an @incidentclear.com email"); return; }
+    if (pw.length < 6) { setStatus("The temporary password needs at least 6 characters"); return; }
+    const name = (first + " " + last).trim();
+    const cap = takeCaptcha(f);
+    if (!cap) { setStatus("Tick the \u201cI'm not a robot\u201d box first"); return; }
+    setStatus("Creating account…");
+    adminCreateAccount(email, pw, first, last, cap).then(async (r) => {
+      if (r.state === "SUCCESS" || r.state === "REQUIRE_OWNER_APPROVAL") {
+        if (!S.acct.some((x) => x.email === email)) {
+          try { const it = await insertItem(C.acct, { email, name, firstSeen: "", lastSeen: "" }); S.acct.push({ id: it._id, email, name, first: "", last: "" }); } catch (_) {}
+        }
+        setStatus("Account created"); render();
+        showPop({ t: "Account created", m: `${name} can now sign in with ${email} and the temporary password you set.`, s: r.state === "REQUIRE_OWNER_APPROVAL" ? "Approve them in your Wix dashboard under Contacts → Site Members before they sign in." : "They can pick their own password with Forgot password? on the sign-in page." });
+      } else if (r.state === "REQUIRE_EMAIL_VERIFICATION") {
+        setStatus("");
+        showPop({ t: "They need to finish this one", m: `Wix already has ${email} on file, so it needs to confirm the email belongs to them. Have them open the board, tap Create account and enter the code Wix emails them.` });
+      } else setStatus("Couldn't create the account. Try again.");
+    }).catch((err) => { setStatus((err && err.message) || "Couldn't create the account. Try again."); render(); });
+    return;
+  }  if (kind === "setsup") {
+    if (!isAdmin()) return;
+    const a1 = g("next"), a2 = g("confirm");
+    if (a1.length < 4) { setStatus("Use at least 4 characters"); return; }
+    if (a1 !== a2) { setStatus("The two passcodes don't match"); return; }
+    sha(a1).then((nh) => save(async () => { await patchItemFields(C.set, S.settings.id, { supervisorCodeHash: nh }); S.settings.codeHash = nh; }, "Supervisor passcode changed"));
+    return;
+  }
+  if (kind === "admincode") {
+    if (!isAdmin()) return;
+    sha(g("cur")).then((cur) => {
+      if (cur !== S.settings.adminHash) { setStatus("Current admin passcode is wrong"); return; }
+      return sha(g("next")).then((nh) => save(async () => {
+        await patchItemFields(C.set, S.settings.id, { adminCodeHash: nh });
+        S.settings.adminHash = nh; adminHash = nh; try { sessionStorage.setItem("imap-admin", nh); } catch (_) {}
+      }, "Admin passcode changed"));
+    });
+    return;
+  }
+  if (kind === "unlock") {
+    sha(g("code")).then((h) => {
+      if (h === S.settings.codeHash) { supHash = h; try { sessionStorage.setItem("imap-sup", h); } catch (_) {} setStatus("Unlocked"); render(); }
+      else setStatus("Wrong passcode");
+    });
+    return;
+  }
+  if ((kind === "code" || kind === "op" || kind === "settings") && !supOk()) return;
+  if (kind === "code") {
+    sha(g("cur")).then((cur) => {
+      if (cur !== S.settings.codeHash) { setStatus("Current passcode is wrong"); return; }
+      return sha(g("next")).then((nh) => save(async () => {
+        await patchItemFields(C.set, S.settings.id, { supervisorCodeHash: nh });
+        S.settings.codeHash = nh; supHash = nh; try { sessionStorage.setItem("imap-sup", nh); } catch (_) {}
+      }, "Passcode changed"));
+    });
+    return;
+  }
+  if (kind === "nominate") {
+    if (!supOk() || !g("op")) return;
+    const prog = g("prog");
+    if (prog === "cb") {
+      if (!g("area")) { setStatus("Add what improved"); return; }
+      const row = { month: M, operatorId: g("op"), area: g("area"), lastMonth: g("before"), thisMonth: g("after"), winner: false };
+      return save(async () => { row.kudoId = await postKudo(g("by"), opName(row.operatorId), `Nominated for Most Improved Operator for a big improvement in ${row.area.toLowerCase()}. Keep it up!`); const it = await insertItem(C.cb, row); S.cb.push({ id: it._id, kudo: row.kudoId, month: M, op: row.operatorId, area: row.area, before: row.lastMonth, after: row.thisMonth, win: false }); }, "Nomination submitted and posted to Kudos");
+    }
+    if (!g("reason")) { setStatus("Add why they deserve it"); return; }
+    const row = { program: prog, month: M, operatorId: g("op"), nominatedBy: g("by"), reason: g("reason"), criteria: d.getAll("crit").join(" | ") };
+    return save(async () => { row.kudoId = await postKudo(row.nominatedBy, opName(row.operatorId), `Nominated for ${prog === "chair" ? "The Boss's Chair" : "Operator of the Month"}: "${row.reason}"`); const it = await insertItem(C.noms, row); S.noms.push({ id: it._id, kudo: row.kudoId, prog, month: M, op: row.operatorId, by: row.nominatedBy, reason: row.reason, crit: d.getAll("crit") }); }, "Nomination submitted and posted to Kudos");
+  }
+  if (kind === "chair-session") {
+    if (!isAdmin()) return;
+    const c = S.chair.find((x) => x.id === f.dataset.id);
+    if (!c) return;
+    const row = { problem: g("problem"), solution: g("solution"), decision: g("decision"), explanation: g("explain") };
+    return save(async () => { await patchItemFields(C.chair, c.id, row); Object.assign(c, { problem: row.problem, solution: row.solution, decision: row.decision, explain: row.explanation }); }, "Session notes saved");
+  }
+  if (kind === "scen") {
+    if (!isAdmin()) return;
+    const ymd = g("release");
+    if (!ymd) return;
+    const [yy, mm, dd] = ymd.split("-").map(Number);
+    if (new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay() !== 1) { setStatus("Pick a Monday"); return; }
+    const release = etMonday530(ymd);
+    const row = { month: ymd.slice(0, 7), title: g("title"), situation: g("text"), releaseAt: release };
+    return save(async () => { const it = await insertItem(C.scen, row); S.scen.push({ id: it._id, month: row.month, title: row.title, text: row.situation, release, resp: [] }); }, "Question scheduled");
+  }  if (kind === "answer") {
+    const s = S.scen.find((x) => x.id === f.dataset.s);
+    if (!s) return;
+    const opId = g("op"), text = g("text");
+    if (!opId || !text) return;
+    if (s.resp.some((r) => r.op === opId)) { setStatus("You've already answered this week's question"); return; }
+    try { localStorage.setItem("imap-op", opId); } catch (_) {}
+    const row = { scenarioId: s.id, operatorId: opId, response: text, shoutOut: false, judgedBy: "", diagram: draft.length ? JSON.stringify({ lanes: roadLanes, ramp: roadRamp, curve: roadCurve, items: draft }) : "", submittedAt: new Date().toISOString() };
+    let sent = false;
+    return save(async () => { const it = await insertItem(C.resp, row); sent = true; s.resp.push({ id: it._id, op: opId, text, score: null, shout: false, judge: "", diagram: row.diagram, at: row.submittedAt }); draft = []; selIdx = -1; ansText = ""; roadLanes = 3; roadRamp = false; roadCurve = false; }, "Answer sent. Good luck!").then(() => { if (sent) showSent(opName(opId)); });
+  }
+  if (kind === "score") {
+    if (!supOk()) return;
+    let rr = null;
+    S.scen.forEach((s) => s.resp.forEach((r) => { if (r.id === f.dataset.id) rr = r; }));
+    if (!rr) return;
+    const sc = parseInt(g("score"), 10);
+    const score = isNaN(sc) ? null : Math.max(1, Math.min(10, sc));
+    const fields = { judgedBy: g("judge") };
+    if (score !== null) fields.score = score;
+    let saved = false;
+    return save(async () => { await patchItemFields(C.resp, rr.id, fields); if (score !== null) rr.score = score; rr.judge = fields.judgedBy; saved = true; }, "Score saved").then(() => { if (saved) showNotice(opName(rr.op)); });
+  }
+  if (kind === "resp") {
+    if (!supOk()) return;
+    const s = S.scen.find((x) => x.id === f.dataset.s);
+    if (!s || !g("op")) return;
+    const sc = parseInt(g("score"), 10);
+    const score = isNaN(sc) ? null : Math.max(1, Math.min(10, sc));
+    const row = { scenarioId: s.id, operatorId: g("op"), response: g("text"), shoutOut: false, judgedBy: g("judge") };
+    if (score !== null) row.score = score;
+    return save(async () => { const it = await insertItem(C.resp, row); s.resp.push({ id: it._id, op: row.operatorId, text: row.response, score, shout: false, judge: row.judgedBy }); }, "Response added");
+  }
+  if (kind === "kudo") {
+    if (!g("from") || !g("to") || !g("text")) return;
+    const row = { fromName: g("from"), toName: g("to"), message: g("text"), postedAt: new Date().toISOString() };
+    return save(async () => { const it = await insertItem(C.kudo, row); S.kudos.unshift({ id: it._id, from: row.fromName, to: row.toName, text: row.message, at: row.postedAt }); }, "Kudos posted!");
+  }
+  if (kind === "sug") {
+    const text = g("text");
+    if (!text) return;
+    const row = { name: g("name"), category: g("cat"), suggestion: text, submittedAt: new Date().toISOString(), status: "New", supervisorNote: "" };
+    return save(async () => { const it = await insertItem(C.sug, row); S.sug.unshift({ id: it._id, name: row.name, cat: row.category, text, at: row.submittedAt, status: "New", note: "" }); }, "Thanks! Your suggestion was sent");
+  }
+  if (kind === "sug-review") {
+    if (!supOk()) return;
+    const s = S.sug.find((x) => x.id === f.dataset.id);
+    if (!s) return;
+    if (!g("by")) { setStatus("Choose your name first"); return; }
+    try { localStorage.setItem("imap-chat-name", g("by")); } catch (_) {}
+    const row = { status: g("status"), supervisorNote: g("note") };
+    if (row.status !== s.status || !s.assigned) row.assignedTo = g("by");
+    return save(async () => { await patchItemFields(C.sug, s.id, row); s.status = row.status; s.note = row.supervisorNote; if (row.assignedTo) s.assigned = row.assignedTo; }, "Saved");
+  }
+  if (kind === "edit-person") {
+    const [k, id] = (f.dataset.key || "").split("|");
+    if (k === "op" ? !supOk() : !isAdmin()) return;
+    const list = k === "op" ? S.ops : S.sups;
+    const o = list.find((x) => x.id === id);
+    if (!o || !g("name")) return;
+    const row = { name: g("name"), zone: g("zone"), shift: g("shift") };
+    return save(async () => { await patchItemFields(k === "op" ? C.ops : C.sup, id, row); Object.assign(o, row); editId = null; }, "Changes saved");
+  }
+  if (kind === "chat") {    if (!supOk()) return;
+    const author = g("author"), text = g("text");
+    if (!author || !text) return;
+    try { localStorage.setItem("imap-chat-name", author); } catch (_) {}
+    const row = { author, message: text, sentAt: new Date().toISOString() };
+    return save(async () => { const it = await insertItem(C.chat, row); S.chat.push({ id: it._id, author, text, at: row.sentAt }); }, "Sent");
+  }
+  if (kind === "sup") {
+    if (!isAdmin() || !g("name")) return;
+    const row = { name: g("name"), zone: g("zone"), shift: g("shift") };
+    return save(async () => { const it = await insertItem(C.sup, row); S.sups.push({ id: it._id, ...row }); S.sups.sort((a, b) => a.name.localeCompare(b.name)); }, "Supervisor added");
+  }
+  if (kind === "op") {
+    if (!g("name")) return;
+    const row = { name: g("name"), zone: g("zone"), shift: g("shift") };
+    return save(async () => { const it = await insertItem(C.ops, row); S.ops.push({ id: it._id, ...row }); }, "Operator added");
+  }
+  if (kind === "settings") {
+    const z = splitList(g("zones")), s = splitList(g("shifts")), P = { ...S.settings.points };
+    for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
+    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
+    return save(async () => {
+      if (S.settings.id) await patchItemFields(C.set, S.settings.id, row);
+      else { const it = await insertItem(C.set, row); S.settings.id = it._id; }
+      S.settings.zones = splitList(row.zones); S.settings.shifts = splitList(row.shifts); S.settings.points = P; S.settings.deadline = row.nominationDeadline;
+    }, "Settings saved");
+  }
+});
+
+root.addEventListener("change", (e) => {
+  if (e.target.dataset.role !== "prog") return;
+  const isCb = e.target.value === "cb";
+  const f = e.target.form;
+  f.querySelector("[data-for=std]").hidden = isCb;
+  f.querySelector("[data-for=cb]").hidden = !isCb;
+});
+root.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-scene]");
+  if (!b) return;
+  const a = b.dataset.scene;
+  if (a === "add") { if (draft.length >= 80) return; const off = (draft.length % 6) * 14; draft.push({ t: b.dataset.kind, x: 280 + off, y: 175 + off, r: 0 }); selIdx = draft.length - 1; }
+  else if (a === "rotate" && selIdx >= 0) draft[selIdx].r = (draft[selIdx].r + 45) % 360;
+  else if (a === "delete" && selIdx >= 0) { draft.splice(selIdx, 1); selIdx = -1; }
+  else if (a === "clear") { draft = []; selIdx = -1; }
+  else if (a === "lanes") { roadLanes = Math.max(1, Math.min(5, Number(b.dataset.n) || 3)); }
+  else if (a === "ramp") { roadRamp = !roadRamp; }
+  else if (a === "curve") { roadCurve = !roadCurve; }
+  drawScene();
+});
+root.addEventListener("pointerdown", (e) => {
+  const svg = e.target.closest("#scene-svg");
+  if (!svg) return;
+  const g = e.target.closest("[data-idx]");
+  e.preventDefault();
+  if (!g) { selIdx = -1; drawScene(); return; }
+  selIdx = Number(g.dataset.idx);
+  const p = svgPt(svg, e), it = draft[selIdx];
+  drag = { dx: it.x - p.x, dy: it.y - p.y, id: e.pointerId };
+  try { svg.setPointerCapture(e.pointerId); } catch (_) {}
+  drawScene();
+});
+window.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const svg = document.getElementById("scene-svg");
+  if (!svg || !draft[selIdx]) return;
+  const p = svgPt(svg, e), it = draft[selIdx];
+  it.x = Math.max(0, Math.min(600, p.x + drag.dx));
+  it.y = Math.max(0, Math.min(360, p.y + drag.dy));
+  drawScene();
+});
+window.addEventListener("pointerup", () => { drag = null; });
+window.addEventListener("pointercancel", () => { drag = null; });
+root.addEventListener("input", (e) => { if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value; });
+window.addEventListener("hashchange"
+, () => { openScript = null; render(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S && !busy) load(); });
+const ME_KEY = "imap-me";
+function cachedMe() { try { const m = JSON.parse(localStorage.getItem(ME_KEY) || "null"); return m && m.email && m.work ? m : null; } catch (_) { return null; } }
+const ME0 = cachedMe();
+if (ME0) { ME = ME0; AUTH = "ok"; }
+render();
+if (AUTH === "ok") load();
+initAuth().then(() => {
+  try { if (ME && ME.work) localStorage.setItem(ME_KEY, JSON.stringify({ id: ME.id, email: ME.email, name: ME.name, work: true })); else localStorage.removeItem(ME_KEY); } catch (_) {}
+  if (ME0 && AUTH === "ok" && ME && ME.email === ME0.email) return;
+  render();
+  if (AUTH === "ok") load();
+});
