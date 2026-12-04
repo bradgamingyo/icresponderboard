@@ -234,7 +234,6 @@ function viewChat() {
   const names = S.sups.map((s) => s.name);
   if (isAdmin()) names.push("Program lead");
   return `<section><h2>Supervisor Chat</h2><p class="lead">A place for supervisors to talk through nominations, winners and anything else about the program. New messages show up here on their own, and you get a heads-up with an unread count anywhere else on the board.</p>
-  <div class="row" style="margin:-10px 0 18px"><button class="ghost" data-act="chat-refresh">Check for new messages</button></div>
   <div class="card"><div class="msgs" id="msgs">${msgsHtml()}</div>
   <form data-form="chat" class="chatform"><input type="hidden" name="author" value="${esc(myName())}"><p class="small signed-as">Posting as <strong>${esc(myName())}</strong></p>
   <label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
@@ -914,7 +913,7 @@ function answerForm(s) {
   <details class="scene-box"${draft.length ? " open" : ""}><summary>Draw the scene (optional)</summary>${sceneEditor()}</details>
   <button class="pri">Submit my answer</button></form><p class="small">Only supervisors see your answer. The best ones get a shout-out here.</p></div>`;
 }
-const scoreForm = (r) => `<form data-form="score" data-id="${esc(r.id)}" class="row" style="margin-top:8px;align-items:end"><label style="width:110px">Score<input name="score" type="number" min="1" max="10" inputmode="numeric" value="${r.score ?? ""}"></label><label style="flex:1 1 140px">Judge<input name="judge" value="${esc(r.judge)}"></label><button>Save score</button></form>`;
+const scoreForm = (r) => `<form data-form="score" data-id="${esc(r.id)}" class="row" style="margin-top:8px;align-items:end"><label style="width:110px">Score<input name="score" type="number" min="1" max="10" inputmode="numeric" value="${r.score ?? ""}"></label><input type="hidden" name="judge" value="${esc(myName() || r.judge)}"><button>Save score</button></form>`;
 function showNotice(name) {
   let w = document.getElementById("notice");
   if (!w) { w = document.createElement("div"); w.id = "notice"; w.className = "notice-wrap"; document.body.appendChild(w); }
