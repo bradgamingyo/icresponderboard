@@ -4,12 +4,12 @@ import { startLogin, currentUser, signOut, signInWithPassword, registerMember, v
 const C = {
   ops: "Operators", noms: "Nominations", oom: "OperatorOfMonth", chair: "BossChair",
   scen: "SkillScenarios", resp: "SkillResponses", cb: "Comebacks", set: "BoardSettings",
-  sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts"
+  sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts", att: "Attendance"
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["suggest", "Suggestions"], ["schedule", "Schedule"]];
-const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1 } };
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
+const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
 
 let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
 let supHash = "";
@@ -147,12 +147,13 @@ async function all(id) {
 }
 async function load() {
   try {
-    const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct] = await Promise.all(Object.values(C).map(all));
+    const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
     const st = set[0];
     S = {
       ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "" })),
       sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
+      att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
       acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "" })),
       adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       kudos: kudos.map((r) => ({ id: r._id, from: r.fromName || "", to: r.toName || "", text: r.message || "", at: r.postedAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
@@ -171,7 +172,7 @@ async function load() {
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
         adminEmails: st.adminEmails || "",
-        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1 }
+        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1 }
       } : structuredClone(DEFAULT_SETTINGS)
     };
     for (const r of resp) {
@@ -319,7 +320,7 @@ function deadlineBanner() {
   return `<p class="note deadline">Nominations for ${esc(mLabel(M))} close <strong>${esc(label)}</strong>${days <= 1 ? ". Today is the last day!" : `. ${days} days left.`}</p>`;
 }
 function viewFame() {
-  const months = [...new Set([...S.oom.map((x) => x.month), ...S.cb.filter((c) => c.win).map((c) => c.month), ...S.scen.filter((s) => s.resp.some((r) => r.shout)).map((s) => s.month)])].filter(Boolean).sort().reverse();
+  const months = [...new Set([...S.oom.map((x) => x.month), ...S.cb.filter((c) => c.win).map((c) => c.month), ...S.scen.filter((s) => s.resp.some((r) => r.shout)).map((s) => s.month), ...attMilestones().map((x) => x.month)])].filter(Boolean).sort().reverse();
   const head = `<section><h2>Wall of Fame</h2><p class="lead">Every operator who's been recognized, month by month.</p>`;
   if (!months.length) return head + '<div class="card empty"><p>The first winners will show up here once they\'re picked.</p></div></section>';
   return head + months.map((m) => {
@@ -327,8 +328,67 @@ function viewFame() {
     S.oom.filter((x) => x.month === m).forEach((x) => items.push(["Operator of the Month", `${x.zone} · ${x.shift} shift`, x.op]));
     S.cb.filter((x) => x.month === m && x.win).forEach((x) => items.push(["Most Improved Operator", x.area, x.op]));
     S.scen.filter((s) => s.month === m).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => items.push(["Skill Challenge shout-out", s.title, r.op])));
+    attMilestones().filter((x) => x.month === m).forEach((x) => items.push([`Perfect Attendance · ${x.level}`, `${x.n} months in a row`, x.op]));
     return `<h3 class="fame-month">${esc(mLabel(m))}</h3><div class="grid">${items.map(([award, sub, id]) => `<div class="card fame"><div class="tag">${esc(award)}</div><div class="name">${esc(opName(id))}</div>${sub ? `<div class="small">${esc(sub)}</div>` : ""}<div class="row">${certBtn(award, opName(id), sub, m)}</div></div>`).join("")}</div>`;
   }).join("") + "</section>";
+}
+const ATT_LEVELS = [[12, "Platinum"], [6, "Gold"], [3, "Silver"], [1, "Bronze"]];
+const ATT_REWARDS = [
+  ["Bronze", "1 clean month", "A badge next to your name and a spot in the monthly Perfect Attendance kudos."],
+  ["Silver", "3 months in a row", "A personal thank-you from David Hahne, Project Manager."],
+  ["Gold", "6 months in a row", "Pick a perk: first pick on shift swaps or holiday requests, or choose a week's Skill Challenge scenario."],
+  ["Platinum", "12 months in a row", "A certificate signed by management, a permanent spot on the Wall of Fame, and a chance to bring a problem and fix straight to management."]
+];
+const attLevel = (n) => (ATT_LEVELS.find(([k]) => n >= k) || [0, ""])[1];
+const attRec = (opId, m) => (S.att || []).find((x) => x.op === opId && x.month === m);
+function attStreak(opId, m) {
+  let n = 0, cur = m;
+  for (let i = 0; i < 240; i++) { const r = attRec(opId, cur); if (!r || r.status === "missed") break; n++; cur = shift(cur, -1); }
+  return n;
+}
+const attNow = (opId) => attRec(opId, M) ? attStreak(opId, M) : attStreak(opId, shift(M, -1));
+const attSaverUsed = (opId, year, except) => (S.att || []).some((x) => x.op === opId && x.status === "saver" && x.month.startsWith(year) && x.month !== except);
+function attBadge(n) {
+  const lv = attLevel(n);
+  return lv ? `<span class="att-badge att-${lv.toLowerCase()}">${lv} · ${n} mo</span>` : "";
+}
+function attMilestones() {
+  return (S.att || []).filter((x) => x.status !== "missed").map((x) => ({ ...x, n: attStreak(x.op, x.month) })).filter((x) => x.n === 6 || (x.n >= 12 && x.n % 12 === 0)).map((x) => ({ ...x, level: attLevel(x.n) }));
+}
+function attTeams(m) {
+  const g = {};
+  S.ops.forEach((o) => { const k = o.zone + " · " + o.shift + " shift"; (g[k] = g[k] || []).push(o); });
+  return Object.entries(g).filter(([, list]) => list.length > 1 && list.every((o) => { const r = attRec(o.id, m); return r && r.status === "clean"; })).map(([k]) => k);
+}
+function attRewardsCard() {
+  return `<div class="card how"><h3>Levels and rewards</h3><ul class="list att-levels">${ATT_REWARDS.map(([lv, need, reward]) => `<li><div><span class="att-badge att-${lv.toLowerCase()}">${lv}</span> <strong>${esc(need)}</strong><div class="small">${esc(reward)}</div></div></li>`).join("")}</ul>
+  <p class="small" style="margin-top:12px">A clean month means no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies don't break a streak. Each clean month also adds ${S.settings.points.att || 0} point${(S.settings.points.att || 0) === 1 ? "" : "s"} to the yearly standings. Once a year, a supervisor can use a streak saver so one rough month doesn't cost you your level.</p></div>`;
+}
+function viewAttMain() {
+  const me = myOp();
+  const mine = me ? attNow(me.id) : 0;
+  const next = ATT_LEVELS.slice().reverse().find(([k]) => k > mine);
+  const board = S.ops.map((o) => ({ o, n: attNow(o.id) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n || a.o.name.localeCompare(b.o.name));
+  const teams = attTeams(attRec(me ? me.id : "", M) || S.ops.some((o) => attRec(o.id, M)) ? M : shift(M, -1));
+  return `<section><h2>Perfect Attendance</h2><p class="lead">Every clean month builds your streak. The longer the streak, the bigger the recognition.</p>
+  <div class="two"><div>${me ? `<div class="card att-me"><div class="small">Your streak</div><div class="att-big">${mine} month${mine === 1 ? "" : "s"}</div>${attBadge(mine) || '<p class="small">Your first clean month starts your streak.</p>'}${next ? `<p class="small" style="margin-top:8px">${next[0] - mine} more clean month${next[0] - mine === 1 ? "" : "s"} to reach <strong>${next[1]}</strong>.</p>` : '<p class="small" style="margin-top:8px">You\'re at the top level. Keep it going!</p>'}${mine >= 12 ? `<div class="row">${certBtn("Perfect Attendance · Platinum", me.name, mine + " months in a row", M)}</div>` : ""}</div>` : ""}
+  ${teams.length ? `<div class="card" style="margin-top:16px"><h3>Team streaks</h3><p class="small">Every operator on these teams had a clean month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}
+  <div class="card" style="margin-top:16px"><h3>Current streaks</h3>${board.length ? `<ul class="list">${board.map(({ o, n }) => `<li><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}</div></div></li>`).join("")}</ul>` : '<p class="small">Streaks show up here once supervisors mark the first month.</p>'}</div></div>
+  ${attRewardsCard()}</div></section>`;
+}
+function viewAttSup() {
+  if (!supOk()) return viewLocked("panel");
+  const y = M.slice(0, 4);
+  const ops = S.ops.slice().sort((a, b) => (a.zone + a.shift + a.name).localeCompare(b.zone + b.shift + b.name));
+  const unmarked = ops.filter((o) => !attRec(o.id, M)).length;
+  const kudoTo = `Perfect Attendance · ${mLabel(M)}`;
+  const posted = S.kudos.some((k) => k.to === kudoTo);
+  const teams = attTeams(M);
+  const btn = (o, st, label, rec, dis) => `<button type="button" class="att-opt att-opt-${st}" data-act="att" data-op="${esc(o.id)}" data-s="${st}" aria-pressed="${rec && rec.status === st ? "true" : "false"}"${dis ? ` disabled title="Streak saver already used in ${esc(y)}"` : ""}>${label}</button>`;
+  return `<section><h2>Attendance · ${esc(mLabel(M))}</h2><p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
+  <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
+  <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o) => { const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
+  <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
 }
 function viewKudos() {
   const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
@@ -406,7 +466,7 @@ async function postKudo(from, to, message) {
 }
 function viewPointsAdmin() {
   const y = M.slice(0, 4), rows = standings(y), P = S.settings.points;
-  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received" };
+  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received", att: "Clean attendance month" };
   const adj = (S.adj || []).filter((x) => (x.month || "").startsWith(y));
   return `<section><h2>${esc(y)} points</h2><p class="lead">Add or take away points for any operator, and set how many points each award is worth. Changes show up in the standings right away.</p>
   <div class="two"><div class="card"><h3>Standings</h3>${rows.length ? `<table><thead><tr><th>#</th><th>Operator</th><th style="text-align:right">Points</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(opName(r.id))}${r.adjPts ? ` <span class="small">(adjusted ${r.adjPts > 0 ? "+" : ""}${r.adjPts})</span>` : ""}</td><td style="text-align:right"><strong>${r.total}</strong></td></tr>`).join("")}</tbody></table>` : '<p class="small">No points yet this year.</p>'}
@@ -747,17 +807,18 @@ function viewComeback() {
 
 function standings(year) {
   const P = S.settings.points, m = {};
-  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0 }; r[k]++; r.total += n; };
+  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0 }; r[k]++; r.total += n; };
   S.oom.filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "oom", P.oom));
   S.scen.filter((x) => x.month.startsWith(year)).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => add(r.op, "skill", P.skill)));
   S.cb.filter((x) => x.win && x.month.startsWith(year)).forEach((x) => add(x.op, "comeback", P.comeback));
   S.noms.filter((x) => (x.month || "").startsWith(year)).forEach((x) => add(x.op, "nom", P.nom));
-  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
+  (S.att || []).filter((x) => x.status === "clean" && x.month.startsWith(year)).forEach((x) => add(x.op, "att", P.att || 0));
+  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 function viewStandings() {
   const y = M.slice(0, 4), rows = standings(y), max = rows[0]?.total || 1, P = S.settings.points;
-  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination" };
+  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination", att: "Clean attendance month" };
   if (!supOk()) return viewLocked("standings");
   return `<section><h2>${esc(y)} standings</h2><p class="lead">Points: Operator of the Month ${P.oom}, Skill shout-out ${P.skill}, Most Improved win ${P.comeback}, each nomination received ${P.nom}.</p>
   ${rows.length ? `<div class="grid">${rows.map((r, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><strong style="font-size:18px">${i + 1}. ${esc(opName(r.id))}</strong><span class="score">${r.total}</span></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div><div class="small" style="margin-top:6px">${[...Object.keys(lab).filter((k) => r[k]).map((k) => `${lab[k]} ×${r[k]}`), ...(r.adjPts ? [`Adjustments ${r.adjPts > 0 ? "+" : ""}${r.adjPts}`] : [])].join(" · ")}</div></div>`).join("")}</div>` : '<p class="small">No points yet this year.</p>'}</section>
@@ -778,7 +839,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}<button class="refresh" data-act="refresh">Refresh</button>${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button><div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div></div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc((TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : ""}</a>`).join("")}</nav>`}</header><div class="chev"></div>
@@ -897,7 +958,36 @@ root.addEventListener("click", (e) => {
       await patchItemFields(C.resp, rr.id, fields);
       rr.shout = on;
     }, on ? "Shout-out given and posted to Kudos" : "Shout-out removed");
-  }  if (a === "cb-win") {
+  }
+  if (a === "att") {
+    if (!supOk()) return;
+    const id = b.dataset.op, st = b.dataset.s, rec = attRec(id, M);
+    if (rec && rec.status === st) return;
+    const stamp = { status: st, markedBy: myName(), markedAt: new Date().toISOString() };
+    return save(async () => {
+      if (rec) { await patchItemFields(C.att, rec.id, stamp); rec.status = st; }
+      else { const it = await insertItem(C.att, { operatorId: id, month: M, ...stamp }); S.att.push({ id: it._id, op: id, month: M, status: st }); }
+    }, "Attendance saved");
+  }
+  if (a === "att-all") {
+    if (!supOk()) return;
+    const todo = S.ops.filter((o) => !attRec(o.id, M));
+    if (!todo.length) return;
+    if (confirmKey !== "att-all") { confirmKey = "att-all"; b.textContent = `Tap again to mark ${todo.length} as Clean`; return; }
+    return save(async () => {
+      for (const o of todo) { const it = await insertItem(C.att, { operatorId: o.id, month: M, status: "clean", markedBy: myName(), markedAt: new Date().toISOString() }); S.att.push({ id: it._id, op: o.id, month: M, status: "clean" }); }
+    }, `Marked ${todo.length} as Clean`);
+  }
+  if (a === "att-kudo") {
+    if (!supOk()) return;
+    const clean = S.ops.filter((o) => { const r = attRec(o.id, M); return r && r.status === "clean"; });
+    if (!clean.length) { setStatus("Mark at least one operator Clean first"); return; }
+    const ups = clean.map((o) => ({ o, n: attStreak(o.id, M) })).filter((x) => [3, 6].includes(x.n) || (x.n >= 12 && x.n % 12 === 0));
+    const teams = attTeams(M);
+    const msg = `Perfect attendance in ${mLabel(M)}: ${clean.map((o) => o.name).join(", ")}. Thank you for being there!` + (ups.length ? ` Moving up: ${ups.map((x) => `${x.o.name} (${attLevel(x.n)})`).join(", ")}.` : "") + (teams.length ? ` Whole team clean: ${teams.join(", ")}.` : "");
+    return save(async () => { await postKudo("IMAP Recognition", `Perfect Attendance · ${mLabel(M)}`, msg); }, "Posted to Kudos");
+  }
+  if (a === "cb-win") {
     const c = S.cb.find((x) => x.id === b.dataset.id);
     if (!c) return;
     const nw = !c.win;
@@ -931,7 +1021,7 @@ root.addEventListener("submit", (e) => {
     if (!isAdmin()) return;
     const P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom }); S.settings.points = P; }, "Point values saved");
+    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att }); S.settings.points = P; }, "Point values saved");
   }
   if (kind === "sched") {
     if (!isAdmin()) return;
@@ -1149,7 +1239,7 @@ root.addEventListener("submit", (e) => {
   if (kind === "settings") {
     const z = splitList(g("zones")), s = splitList(g("shifts")), P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
+    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
     return save(async () => {
       if (S.settings.id) await patchItemFields(C.set, S.settings.id, row);
       else { const it = await insertItem(C.set, row); S.settings.id = it._id; }
