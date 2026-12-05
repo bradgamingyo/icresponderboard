@@ -270,7 +270,37 @@ function updateChatBadges() {
   document.title = document.title.replace(/^\(\d+\+?\) /, "");
   if (n) document.title = `(${n > 99 ? "99+" : n}) ` + document.title;
 }
+/* ---------- sounds ---------- */
+const SND_KEY = "imap-sound";
+let AC = null, lastSound = 0;
+function soundOn() { try { return localStorage.getItem(SND_KEY) !== "off"; } catch (_) { return true; } }
+function unlockAudio() {
+  try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === "suspended") AC.resume(); } catch (_) {}
+}
+["pointerdown", "touchstart", "keydown"].forEach((ev) => document.addEventListener(ev, unlockAudio, { passive: true }));
+const SOUNDS = {
+  low: { vol: 0.08, notes: [[880, 0, 0.12]] },
+  medium: { vol: 0.25, notes: [[784, 0, 0.13], [1047, 0.14, 0.18]] },
+  high: { vol: 0.6, notes: [[988, 0, 0.12], [1319, 0.13, 0.12], [1568, 0.26, 0.26]] }
+};
+function playSound(level, force) {
+  if ((!soundOn() && !force) || !AC || AC.state !== "running") return;
+  const now = Date.now();
+  if (!force && now - lastSound < 1500) return;
+  lastSound = now;
+  const sd = SOUNDS[level] || SOUNDS.low, t0 = AC.currentTime + 0.02;
+  sd.notes.forEach(([f, at, dur]) => {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = "sine"; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0 + at);
+    g.gain.exponentialRampToValueAtTime(sd.vol, t0 + at + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+    o.connect(g); g.connect(AC.destination);
+    o.start(t0 + at); o.stop(t0 + at + dur + 0.03);
+  });
+}
 function chatToast(m, count) {
+  playSound("medium");
   let w = document.getElementById("chat-toast");
   if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
   const href = MODE === "sup" ? "#chat" : "/supervisor.html#chat";
@@ -560,6 +590,8 @@ async function pollCC() {
     const rows = page.items.map((r) => ({ id: r._id, from: r.fromKey || "", author: r.author || "", text: r.message || "", at: r.sentAt || "" })).reverse();
     const sig = (l) => l.map((m) => m.id).join(",");
     const changed = sig(rows) !== sig(CCM);
+    const mineK = new Set(myKeys()), hadCC = CCM.length > 0, oldIds = new Set(CCM.map((m) => m.id));
+    if (hadCC && rows.some((m) => !oldIds.has(m.id) && !mineK.has(m.from))) playSound("low");
     CCM = rows;
     if (!ccSeen()) ccMarkSeen();
     if (tab() === "teamchat") {
@@ -633,6 +665,7 @@ function viewMessages() {
   <div class="card"><h3>New message</h3><form data-form="dm-new"><label>To<select name="to" required><option value="">Choose a person</option>${people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.sub ? " (" + esc(p.sub) + ")" : ""}</option>`).join("")}</select></label><label>Message<textarea name="text" required rows="3"></textarea></label><button class="pri">Send</button></form></div></div></section>`;
 }
 function dmToast(m, count) {
+  playSound("medium");
   let w = document.getElementById("chat-toast");
   if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
   const who = keyName(m.from), text = m.text.length > 90 ? m.text.slice(0, 90) + "…" : m.text;
@@ -713,6 +746,7 @@ function updateNotifBadges() {
   document.querySelectorAll("[data-notifbadge]").forEach((el) => { el.hidden = !n; el.textContent = n > 99 ? "99+" : String(n); });
 }
 function notifToast(x, count) {
+  playSound(x.kind === "nomination" || x.kind === "mention" ? "high" : "medium");
   let w = document.getElementById("chat-toast");
   if (!w) { w = document.createElement("div"); w.id = "chat-toast"; w.className = "chat-toast"; w.setAttribute("role", "status"); document.body.appendChild(w); }
   w.innerHTML = `<a href="${esc(x.link || "#")}" class="ct-link" data-notif-id="${esc(x.id)}"><span class="ct-ic" aria-hidden="true">🔔</span><span><strong>${count > 1 ? count + " new notifications" : esc(x.title)}</strong><span class="ct-text">${esc(count > 1 ? x.title : x.body)}</span></span></a><button type="button" class="ct-x" aria-label="Dismiss">✕</button>`;
@@ -736,7 +770,7 @@ function notifBell() {
   return `<button class="icon-btn bell" data-act="notif" aria-label="Notifications" aria-expanded="${notifOpen}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cbadge" data-notifbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span></button>`;
 }
 function notifPanel() {
-  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div id="notif-list">${notifListHtml()}</div></div>` : "";
+  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><button class="ghost" data-act="sound-toggle" aria-pressed="${soundOn()}">${soundOn() ? "🔊 Sounds on" : "🔇 Sounds off"}</button><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div id="notif-list">${notifListHtml()}</div></div>` : "";
 }
 function viewKudos() {
   const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
@@ -1225,6 +1259,7 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
+  if (a === "sound-toggle") { const on = !soundOn(); try { localStorage.setItem(SND_KEY, on ? "on" : "off"); } catch (_) {} unlockAudio(); if (on) setTimeout(() => playSound("medium", true), 60); b.textContent = on ? "🔊 Sounds on" : "🔇 Sounds off"; b.setAttribute("aria-pressed", String(on)); return; }
   if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) pollNotifs(); return; }
   if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
