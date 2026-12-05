@@ -315,7 +315,8 @@ function viewSuggest() {
   <form data-form="sug-review" data-id="${esc(s.id)}" style="margin-top:10px"><div class="f2"><label>Status<select name="status">${SUG_STATUS.map((x) => `<option${x === s.status ? " selected" : ""}>${x}</option>`).join("")}</select></label>${supByField()}</div><label>Supervisor notes<textarea name="note" rows="2">${esc(s.note)}</textarea></label><div class="row" style="margin-top:0"><button>Save</button>${isAdmin() ? delBtn("sug|" + s.id, "Delete") : ""}</div></form></div></li>`).join("")}</ul>` : '<p class="small">No suggestions yet.</p>';
   return `<section><h2>Suggestions</h2><p class="lead">Your ideas go straight to the supervisors.</p><div class="two"><div class="card"><h3>Inbox · ${fresh} new</h3><p class="small">Only visible to supervisors.</p>${inbox}</div>${form}</div></section>`;
 }
-const certBtn = (award, name, sub, month) => `<button data-act="cert" data-award="${esc(award)}" data-name="${esc(name)}" data-sub="${esc(sub || "")}" data-month="${esc(month)}">Certificate</button>`;
+const certMine = (name) => { if (isAdmin()) return true; const me = myOp(); return !!me && low(me.name) === low(name); };
+const certBtn = (award, name, sub, month) => !certMine(name) ? "" : `<button data-act="cert" data-award="${esc(award)}" data-name="${esc(name)}" data-sub="${esc(sub || "")}" data-month="${esc(month)}">Certificate</button>`;
 function showCert(d) {
   let w = document.getElementById("cert");
   if (!w) { w = document.createElement("div"); w.id = "cert"; w.className = "cert-wrap"; document.body.appendChild(w); }
@@ -1240,7 +1241,7 @@ root.addEventListener("click", (e) => {
   if (a === "del" && /^kudo\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^adj\|/.test(key || "") && !isAdmin()) return;
   if (a === "chat-refresh") { setStatus("Checking…"); return pollChat().then(() => setStatus("Up to date")); }
-  if (a === "cert") { showCert(b.dataset); return; }
+  if (a === "cert") { if (certMine(b.dataset.name)) showCert(b.dataset); return; }
   if (a === "panel-lock") { supHash = ""; adminHash = ""; try { sessionStorage.removeItem("imap-sup"); sessionStorage.removeItem("imap-admin"); } catch (_) {} return render(); }
   if (a === "edit") { editId = key; return render(); }
   if (a === "edit-cancel") { editId = null; return render(); }
