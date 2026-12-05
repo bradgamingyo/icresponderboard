@@ -869,7 +869,7 @@ function viewSchedule() {
   }
   return `<section><h2>Schedule</h2><p class="lead">The live schedule. Any changes made to it show up here automatically.</p>${frame}<div class="row">${openBtn}<span class="small">If the schedule doesn't load, tap Open full schedule.</span></div></section>`;
 }let acctTracked = false;
-const LOGIN_WATCH = ["dhahne@incidentclear.com", "drichards@incidentclear.com"], LOGIN_TO = "email:jbuchanan@incidentclear.com";
+const LOGIN_WATCH = ["sbaker@incidentclear.com", "dhahne@incidentclear.com", "drichards@incidentclear.com"], LOGIN_TO = "email:jbuchanan@incidentclear.com";
 async function loginPing(name) {
   try { await insertItem(NOTIF, { to: LOGIN_TO, kind: "login", title: `${name} just signed in`, body: "Signed in to the IMAP Board.", link: "/admin.html#accounts", from: "IMAP Board", createdAt: new Date().toISOString(), read: false }); } catch (_) {}
 }
@@ -884,6 +884,7 @@ async function trackAccount() {
 }
 function acctRank(email) {
   const s = S.sups.find((o) => o.email === email), t = low(s && s.title);
+  if (/president|\bvp\b/.test(t)) return -1;
   if (/regional/.test(t)) return 0;
   if (/manager|director/.test(t)) return 1;
   if (adminEmails().includes(email)) return 2;
