@@ -669,6 +669,54 @@ async function pollDMs() {
     updateDMBadges();
   } catch (_) {}
 }
+/* ---------- phone alerts (web push) ---------- */
+const PUSH = "PushSubscriptions";
+const VAPID_PUBLIC = "BItfqygN7twGv_NsxChmKSHuTPnl4rdIzlWdb6-ZR97OOIUmJ-x2viUpFVGp4vzFXDkPsYm2Pgy06nwY5zrcMOI";
+let pushState = "unknown";
+const pushSupported = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").then(refreshPushState).catch(() => {});
+async function refreshPushState() {
+  if (!pushSupported()) { pushState = isIOS() && !isStandalone() ? "ios-install" : "unsupported"; return; }
+  if (Notification.permission === "denied") { pushState = "denied"; return; }
+  try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); pushState = sub ? "on" : "off"; } catch (_) { pushState = "off"; }
+  const el = document.getElementById("push-row"); if (el) el.innerHTML = pushRowHtml();
+}
+function pushRowHtml() {
+  if (pushState === "on") return '<span class="small">📱 Phone alerts are on for this device.</span><button class="ghost" data-act="push-off">Turn off</button>';
+  if (pushState === "off" || pushState === "unknown") return '<span class="small">📱 Get alerts on this device even when the board is closed.</span><button class="pri" data-act="push-on">Turn on phone alerts</button>';
+  if (pushState === "ios-install") return '<span class="small">📱 On iPhone, add the board to your Home Screen first (Share → Add to Home Screen), open it from the icon, then turn on phone alerts here.</span>';
+  if (pushState === "denied") return '<span class="small">📱 Alerts are blocked for this site. Allow notifications for icresponderboard.com in your phone or browser settings, then come back here.</span>';
+  return '<span class="small">📱 This browser doesn\'t support phone alerts.</span>';
+}
+const b64uToBytes = (s) => { let t = s.replace(/-/g, "+").replace(/_/g, "/"); while (t.length % 4) t += "="; return Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); };
+async function pushOn() {
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { pushState = perm === "denied" ? "denied" : "off"; return; }
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC) });
+    const j = sub.toJSON();
+    await insertItem(PUSH, { keys: myKeys().join(" "), email: ME.email, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device: navigator.userAgent.slice(0, 140), createdAt: new Date().toISOString() });
+    pushState = "on";
+    setStatus("Phone alerts turned on");
+  } catch (e) { setStatus("Couldn't turn on phone alerts: " + ((e && e.message) || "try again")); }
+}
+async function pushOff() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const ep = sub.endpoint;
+      await sub.unsubscribe();
+      try { const page = await queryItems(PUSH, { filters: [{ field: "endpoint", op: "eq", value: ep }], limit: 20 }); for (const r of page.items) await removeItem(PUSH, r._id); } catch (_) {}
+    }
+    pushState = "off";
+    setStatus("Phone alerts turned off");
+  } catch (_) {}
+}
 /* ---------- notifications ---------- */
 const NOTIF = "Notifications";
 let NOTIFS = [], notifOpen = false, notifSeen = null;
@@ -736,7 +784,7 @@ function notifBell() {
   return `<button class="icon-btn bell" data-act="notif" aria-label="Notifications" aria-expanded="${notifOpen}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cbadge" data-notifbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span></button>`;
 }
 function notifPanel() {
-  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div id="notif-list">${notifListHtml()}</div></div>` : "";
+  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div class="push-row" id="push-row">${pushRowHtml()}</div><div id="notif-list">${notifListHtml()}</div></div>` : "";
 }
 function viewKudos() {
   const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
@@ -1225,7 +1273,8 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
-  if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) pollNotifs(); return; }
+  if (a === "push-on" || a === "push-off") { b.disabled = true; (a === "push-on" ? pushOn() : pushOff()).then(() => { const el = document.getElementById("push-row"); if (el) el.innerHTML = pushRowHtml(); }); return; }
+  if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) { pollNotifs(); refreshPushState(); } return; }
   if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
   if (!S) return;

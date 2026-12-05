@@ -258,3 +258,4 @@ h2 .plink{font-weight:inherit}
 .icon-btn.sm:hover{background:var(--panel)}
 .pbio{margin:14px 0 0;white-space:pre-wrap;line-height:1.5}
 .pbio-empty{margin:12px 0 0}
+.push-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0 10px;border:1px dashed var(--line);border-radius:10px}
