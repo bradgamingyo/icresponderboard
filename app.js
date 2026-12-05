@@ -1,4 +1,5 @@
 import { queryItems, insertItem, patchItemFields, removeItem } from "/js/wix/items.js";
+import { wixRequest } from "/js/wix/client.js";
 import { startLogin, currentUser, signOut, signInWithPassword, registerMember, verifyCode, sendReset, adminCreateAccount, preloadCaptcha, mountCaptchas, takeCaptcha } from "/js/auth.js?v=mx9469jm";
 
 const C = {
@@ -155,7 +156,7 @@ async function load() {
       sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", phone: r.phone || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
-      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "" })),
+      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged })),
       adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       kudos: kudos.map((r) => ({ id: r._id, from: r.fromName || "", to: r.toName || "", text: r.message || "", at: r.postedAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       sug: sug.map((r) => ({ id: r._id, name: r.name || "", cat: r.category || "", text: r.suggestion || "", at: r.submittedAt || "", status: r.status || "New", note: r.supervisorNote || "", assigned: r.assignedTo || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
@@ -772,7 +773,7 @@ async function trackAccount() {
   try {
     const now = new Date().toISOString(), name = myName() || ME.name || ME.email;
     const a = S.acct.find((x) => x.email === ME.email);
-    if (!a) { if (!adminEmails().includes(ME.email)) return; const it = await insertItem(C.acct, { email: ME.email, name, firstSeen: now, lastSeen: now }); S.acct.push({ id: it._id, email: ME.email, name, first: now, last: now }); }
+    if (!a) { if (!adminEmails().includes(ME.email)) return; const it = await insertItem(C.acct, { email: ME.email, name, firstSeen: now, lastSeen: now, passwordChanged: true }); S.acct.push({ id: it._id, email: ME.email, name, first: now, last: now, pwOk: true }); }
     else if (!a.first || !a.last || Date.now() - new Date(a.last).getTime() > 3600000 || a.name !== name) { const p = { lastSeen: now, name }; if (!a.first) p.firstSeen = now; await patchItemFields(C.acct, a.id, p); a.last = now; a.name = name; if (!a.first) a.first = now; }
   } catch (_) {}
 }
@@ -789,13 +790,25 @@ function notInvited() {
   if (S.sups.some((o) => o.email && o.email === ME.email)) return false;
   return !S.acct.some((a) => a.email === ME.email);
 }
+let pwNote = "";
+function needsPw() { if (!S || !ME || AUTH !== "ok") return false; const a = S.acct.find((x) => x.email === ME.email); return !!a && !a.pwOk; }
+function viewPwChange() {
+  return `<section><div class="card" style="max-width:520px"><h2>Choose your own password</h2><p class="lead">Welcome! You signed in with a temporary password. Before you continue, pick a new password that only you know.</p>
+  ${pwNote ? `<p class="note">${pwNote}</p>` : ""}
+  <form data-form="pwchange"><label>New password<input name="pw1" type="password" required minlength="8" autocomplete="new-password"></label>
+  <label>Type it again<input name="pw2" type="password" required minlength="8" autocomplete="new-password"></label>
+  <p class="small">At least 8 characters. Don't reuse your temporary password.</p>
+  <label class="row" style="margin:0;gap:8px;align-items:center;font-weight:600"><input type="checkbox" data-role="pwshow" style="width:auto;min-height:0"> Show passwords</label>
+  <div class="row"><button class="pri">Save password and continue</button></div></form>
+  <p class="small" style="margin-top:12px">Signed in as ${esc(ME.email)}. Wrong account? Use Sign out at the top.</p></div></section>`;
+}
 function viewNotInvited() {
   return `<section><div class="card" style="max-width:560px"><h2>Account not set up yet</h2><p class="lead">You're signed in as <strong>${esc(ME.email)}</strong>, but this account wasn't created by the program lead. Accounts for the Recognition Board are set up by an admin. Ask your supervisor to have you added.</p><button class="pri" data-act="signout">Sign out</button></div></section>`;
 }function viewAccounts() {
   setTimeout(mountCaptchas, 0);
   const extra = S.ops.filter((o) => o.email && !S.acct.some((a) => a.email === o.email)).map((o) => ({ email: o.email, name: o.name, first: "", last: "" }));
   const list = [...S.acct, ...extra].sort((a, b) => String(b.last).localeCompare(String(a.last)) || String(a.name).localeCompare(String(b.name)));
-  const when = (a) => a.first ? `Joined ${esc(fmtAt(a.first))} · Last signed in ${esc(fmtAt(a.last))}` : a.id ? "Account created · hasn't signed in yet" : "Signed up before tracking started";
+  const when = (a) => (a.id && !a.pwOk ? "Still on temporary password · " : "") + (a.first ? `Joined ${esc(fmtAt(a.first))} · Last signed in ${esc(fmtAt(a.last))}` : a.id ? "Account created · hasn't signed in yet" : "Signed up before tracking started");
   return `<section><h2>Accounts (${list.length})</h2><p class="lead">Everyone who has signed in to the board. For security, nobody can see or type in someone else's password. Tap <strong>Send password reset</strong> and they'll get an email with a link to set a new one.</p><div class="card" style="margin-bottom:20px"><h3>Create an account for someone</h3><p class="small">Set a temporary password and share it with them. They can change it any time with Forgot password? on the sign-in page.</p><form data-form="acct-create"><div class="f2"><label>First name<input name="first" required autocomplete="off"></label><label>Last name<input name="last" required autocomplete="off"></label></div><div class="f2"><label>Work email<input name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="name@incidentclear.com"></label><label>Temporary password<input name="password" type="text" required minlength="6" autocapitalize="off" spellcheck="false" autocomplete="off"></label></div><div class="cap-box"></div><button class="pri">Create account</button></form></div>${list.length ? `<div class="card"><ul class="list">${list.map((a) => `<li><div><strong>${esc(a.name || a.email)}</strong> <span class="tag">${esc(acctRole(a.email))}</span><div class="small">${esc(a.email)}</div><div class="small">${when(a)}</div></div><div class="row" style="margin-top:0"><button class="ghost" data-act="acct-reset" data-email="${esc(a.email)}">Send password reset</button></div></li>`).join("")}</ul></div>` : '<div class="card empty"><p>No one has signed in yet.</p></div>'}<p class="small" style="margin-top:16px">People show up here when they sign in. To delete someone's account completely, use your Wix dashboard under Contacts → Site Members.</p></section>`;
 }function viewPasscodes() {
   const sups = S.sups.slice().sort((a, b) => (b.title ? 1 : 0) - (a.title ? 1 : 0) || a.name.localeCompare(b.name));
@@ -1181,6 +1194,7 @@ function render() {
   let body;
   if (!S) body = loadError ? `<div class="card empty"><p>${esc(loadError)}</p><button class="pri" data-act="refresh">Try again</button></div>` : '<div class="card empty"><p>Loading the board…</p></div>';
   else if (notInvited()) body = viewNotInvited();
+  else if (needsPw()) body = viewPwChange();
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
@@ -1544,6 +1558,24 @@ root.addEventListener("submit", (e) => {
     if (score !== null) row.score = score;
     return save(async () => { const it = await insertItem(C.resp, row); s.resp.push({ id: it._id, op: row.operatorId, text: row.response, score, shout: false, judge: row.judgedBy }); }, "Response added");
   }
+  if (kind === "pwchange") {
+    pendingPop = null;
+    const p1 = String(d.get("pw1") || ""), p2 = String(d.get("pw2") || "");
+    if (p1.length < 8) { pwNote = "Use at least 8 characters."; return render(); }
+    if (p1 !== p2) { pwNote = "The two passwords don't match. Try again."; return render(); }
+    const a = S.acct.find((x) => x.email === ME.email);
+    setStatus("Saving your password…");
+    wixRequest("/_api/iam/authentication/v2/change-password", { body: { newPassword: p1 } }).then(async () => {
+      if (a) { try { await patchItemFields(C.acct, a.id, { passwordChanged: true, passwordChangedAt: new Date().toISOString() }); } catch (_) {} a.pwOk = true; }
+      pwNote = ""; setStatus("Password saved"); render();
+      showPop({ t: "Password saved", m: "You're all set. Use your new password next time you sign in." });
+    }).catch((err) => {
+      const code = err && err.code;
+      pwNote = code === "STEP_UP_REQUIRED" ? "For security, please sign out, sign back in with your temporary password, and you'll come right back here to finish." : esc((err && err.message) || "Couldn't save the password. Try a different one.");
+      setStatus(""); render();
+    });
+    return;
+  }
   if (kind === "cc") {
     pendingPop = null;
     const text = g("text");
@@ -1622,6 +1654,7 @@ root.addEventListener("submit", (e) => {
 });
 
 root.addEventListener("change", (e) => {
+  if (e.target.dataset.role === "pwshow") { e.target.form.querySelectorAll("input[name^=pw]").forEach((i) => { i.type = e.target.checked ? "text" : "password"; }); return; }
   if (e.target.dataset.role !== "prog") return;
   const isCb = e.target.value === "cb";
   const f = e.target.form;
