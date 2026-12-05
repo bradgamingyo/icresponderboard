@@ -34,7 +34,7 @@ function viewProfile() {
   const o = myOp();
   const first = o ? (o.first || o.name.split(" ")[0]) : "";
   const last = o ? (o.last || o.name.split(" ").slice(1).join(" ")) : "";
-  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name or unit number." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
+  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name or unit number." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><label>Phone number <span class="small">(optional, shows on your profile so coworkers can reach you)</span><input name="phone" type="tel" autocomplete="tel" placeholder="e.g. 336-555-0123" value="${esc(o ? o.phone || "" : "")}"></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
 }async function initAuth() {
   ME = await currentUser();
   AUTH = !ME ? "out" : ME.work ? "ok" : "wrong";
@@ -151,7 +151,7 @@ async function load() {
     const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
     const st = set[0];
     S = {
-      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "" })),
+      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "" })),
       sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
@@ -426,6 +426,57 @@ function viewAttSup() {
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "late", "Late", rec)}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
 }
+/* ---------- people profiles ---------- */
+let profKey = "";
+function personLink(key, name) { return `<button type="button" class="plink" data-act="person" data-k="${esc(canonKey(key))}">${esc(name)}</button>`; }
+function profileHtml() {
+  if (!profKey) return "";
+  const { o, su, admin } = personOf(profKey);
+  const name = (o && o.name) || (su && su.name) || keyName(profKey);
+  const email = (o && o.email) || (su && su.email) || (profKey.startsWith("email:") ? profKey.slice(6) : "");
+  const self = myKeys().map(canonKey).includes(canonKey(profKey));
+  const where = o ? [o.zone, o.shift ? o.shift + " shift" : ""].filter((x) => x && !/^Unassigned/.test(x)).join(" · ") : su ? [su.zone, su.shift].filter(Boolean).join(" · ") : "";
+  const ach = [];
+  if (o) {
+    S.oom.filter((x) => x.op === o.id).sort((a, b) => b.month.localeCompare(a.month)).forEach((x) => ach.push(["aw-oom", "Operator of the Month", `${mLabel(x.month)} · ${x.zone} ${x.shift}`]));
+    S.cb.filter((x) => x.win && x.op === o.id).sort((a, b) => b.month.localeCompare(a.month)).forEach((x) => ach.push(["aw-cb", "Most Improved Operator", `${mLabel(x.month)} · ${x.area}`]));
+    S.scen.forEach((sc) => sc.resp.filter((r) => r.shout && r.op === o.id).forEach(() => ach.push(["aw-sk", "Skill Challenge shout-out", `${sc.title} · ${mLabel(sc.month)}`])));
+    attMilestones().filter((x) => x.op === o.id).forEach((x) => ach.push([`att-${x.level.toLowerCase()}`, `Perfect Attendance · ${x.level}`, `${x.n} months in a row · ${mLabel(x.month)}`]));
+  }
+  const streak = o ? attNow(o.id) : 0;
+  const pts = o ? (standings(M.slice(0, 4)).find((r) => r.id === o.id) || { total: 0 }).total : 0;
+  const kudos = S.kudos.filter((k) => low(k.to) === low(name)).length;
+  return `<div class="pmodal-back" data-act="person-close"></div><div class="pmodal" role="dialog" aria-modal="true" aria-label="${esc(name)}'s profile">
+  <button type="button" class="ghost pclose" data-act="person-close" aria-label="Close profile">✕</button>
+  <div class="phead"><div class="pav" aria-hidden="true">${esc(name.split(" ").map((w) => w[0] || "").join("").slice(0, 2).toUpperCase())}</div><div><h2>${esc(name)}</h2><div class="aw-row">${admin ? '<span class="aw aw-role">Admin</span>' : su ? '<span class="aw aw-role">Supervisor</span>' : ""}${su && su.title ? `<span class="small">${esc(su.title)}</span>` : ""}</div>${where ? `<div class="small" style="margin-top:4px">${esc(where)}</div>` : ""}</div></div>
+  ${self ? "" : `<button type="button" class="pri pmsg" data-act="person-msg" data-k="${esc(canonKey(profKey))}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> Message ${esc(name.split(" ")[0])}</button>`}
+  <h3>Contact</h3><ul class="pinfo">
+  ${email ? `<li><span class="small">Work email</span><a href="mailto:${esc(email)}">${esc(email)}</a></li>` : ""}
+  ${o && o.phone ? `<li><span class="small">Phone</span><a href="tel:${esc(o.phone.replace(/[^0-9+]/g, ""))}">${esc(o.phone)}</a></li>` : ""}
+  ${o && o.unit ? `<li><span class="small">Unit</span><strong>#${esc(o.unit)}</strong></li>` : ""}
+  ${!email && !(o && (o.phone || o.unit)) ? '<li class="small">No contact info yet.</li>' : ""}</ul>
+  ${o ? `<h3>Achievements</h3><div class="pstats"><div><strong>${pts}</strong><span class="small">${esc(M.slice(0, 4))} points</span></div><div><strong>${streak}</strong><span class="small">month attendance streak</span></div><div><strong>${kudos}</strong><span class="small">kudos received</span></div></div>
+  ${streak ? `<div style="margin:8px 0">${attBadge(streak)}</div>` : ""}
+  ${ach.length ? `<ul class="pach">${ach.map(([c, t, d]) => `<li><span class="aw ${c.startsWith("att-") ? "att-badge " + c : c}">${esc(t)}</span><span class="small">${esc(d)}</span></li>`).join("")}</ul>` : '<p class="small">No awards yet. Their first one could be next month!</p>'}` : ""}
+  </div>`;
+}
+function showProfile(key) {
+  profKey = key;
+  let w = document.getElementById("pmodal-root");
+  if (!w) { w = document.createElement("div"); w.id = "pmodal-root"; document.body.appendChild(w); }
+  w.innerHTML = profileHtml();
+  const c = w.querySelector(".pclose"); if (c) c.focus();
+}
+function closeProfile() { profKey = ""; const w = document.getElementById("pmodal-root"); if (w) w.innerHTML = ""; }
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (!b || !S) return;
+  const a = b.dataset.act;
+  if (a === "person") { e.preventDefault(); e.stopPropagation(); showProfile(b.dataset.k); }
+  else if (a === "person-close") { e.preventDefault(); closeProfile(); }
+  else if (a === "person-msg") { e.preventDefault(); const k = b.dataset.k; closeProfile(); dmWith = k; if (tab() === "messages") render(); else location.hash = "#messages"; markDMRead(k); }
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && profKey) closeProfile(); });
 /* ---------- company chat ---------- */
 const CC = "CompanyChat", CC_SEEN = "imap-cc-seen";
 let CCM = [];
@@ -461,7 +512,7 @@ function awardsHtml(key) {
 function ccName(m) { return m.author || keyName(m.from); }
 function ccHtml() {
   const mine = new Set(myKeys());
-  return CCM.length ? CCM.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${esc(ccName(m))}</strong><span class="aw-row">${awardsHtml(m.from)}</span><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("cc|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hi to the team!</p>';
+  return CCM.length ? CCM.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${personLink(m.from, ccName(m))}</strong><span class="aw-row">${awardsHtml(m.from)}</span><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("cc|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hi to the team!</p>';
 }
 function viewCompanyChat() {
   ccMarkSeen();
@@ -538,7 +589,7 @@ function dmListHtml() {
 }
 function viewMessages() {
   if (dmWith) {
-    return `<section><div class="row" style="margin:0 0 12px"><button class="ghost" data-act="dm-back">← All messages</button></div><h2>${esc(keyName(dmWith))}</h2>
+    return `<section><div class="row" style="margin:0 0 12px"><button class="ghost" data-act="dm-back">← All messages</button></div><h2>${personLink(dmWith, keyName(dmWith))}</h2>
     <div class="card"><div class="msgs" id="dm-msgs">${dmThreadHtml()}</div>
     <p class="small" style="margin:8px 0 0">Messages are for work communication and may be reviewed by management.</p>
     <form data-form="dm" class="chatform"><label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
@@ -1334,11 +1385,12 @@ root.addEventListener("submit", (e) => {
         || free.find((x) => low(x.name) === low(name))
         || null;
     }
-    const fields = { name, firstName: first, lastName: last, unit, email: ME.email };
+    const phone = g("phone").replace(/[^0-9+()\- .]/g, "").slice(0, 20);
+    const fields = { name, firstName: first, lastName: last, unit, email: ME.email, phone };
     const target = o;
     save(async () => {
-      if (target) { await patchItemFields(C.ops, target.id, fields); Object.assign(target, { name, first, last, unit, email: ME.email }); }
-      else { const it = await insertItem(C.ops, { ...fields, zone: "Unassigned", shift: "Unassigned" }); S.ops.push({ id: it._id, name, first, last, unit, email: ME.email, zone: "Unassigned", shift: "Unassigned" }); }
+      if (target) { await patchItemFields(C.ops, target.id, fields); Object.assign(target, { name, first, last, unit, email: ME.email, phone }); }
+      else { const it = await insertItem(C.ops, { ...fields, zone: "Unassigned", shift: "Unassigned" }); S.ops.push({ id: it._id, name, first, last, unit, email: ME.email, phone, zone: "Unassigned", shift: "Unassigned" }); }
       editingProfile = false; profileNote = "";
     }, "Profile saved");
     return;
