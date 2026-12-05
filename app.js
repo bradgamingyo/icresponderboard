@@ -152,7 +152,7 @@ async function load() {
     const st = set[0];
     S = {
       ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "" })),
-      sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
+      sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", phone: r.phone || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
       acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "" })),
@@ -435,6 +435,7 @@ function profileHtml() {
   const name = (o && o.name) || (su && su.name) || keyName(profKey);
   const email = (o && o.email) || (su && su.email) || (profKey.startsWith("email:") ? profKey.slice(6) : "");
   const self = myKeys().map(canonKey).includes(canonKey(profKey));
+  const phone = (o && o.phone) || (su && su.phone) || "";
   const where = o ? [o.zone, o.shift ? o.shift + " shift" : ""].filter((x) => x && !/^Unassigned/.test(x)).join(" · ") : su ? [su.zone, su.shift].filter(Boolean).join(" · ") : "";
   const ach = [];
   if (o) {
@@ -452,9 +453,9 @@ function profileHtml() {
   ${self ? "" : `<button type="button" class="pri pmsg" data-act="person-msg" data-k="${esc(canonKey(profKey))}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> Message ${esc(name.split(" ")[0])}</button>`}
   <h3>Contact</h3><ul class="pinfo">
   ${email ? `<li><span class="small">Work email</span><a href="mailto:${esc(email)}">${esc(email)}</a></li>` : ""}
-  ${o && o.phone ? `<li><span class="small">Phone</span><a href="tel:${esc(o.phone.replace(/[^0-9+]/g, ""))}">${esc(o.phone)}</a></li>` : ""}
+  ${phone ? `<li><span class="small">Phone</span><a href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}">${esc(phone)}</a></li>` : ""}
   ${o && o.unit ? `<li><span class="small">Unit</span><strong>#${esc(o.unit)}</strong></li>` : ""}
-  ${!email && !(o && (o.phone || o.unit)) ? '<li class="small">No contact info yet.</li>' : ""}</ul>
+  ${!email && !phone && !(o && o.unit) ? '<li class="small">No contact info yet.</li>' : ""}</ul>
   ${o ? `<h3>Achievements</h3><div class="pstats"><div><strong>${pts}</strong><span class="small">${esc(M.slice(0, 4))} points</span></div><div><strong>${streak}</strong><span class="small">month attendance streak</span></div><div><strong>${kudos}</strong><span class="small">kudos received</span></div></div>
   ${streak ? `<div style="margin:8px 0">${attBadge(streak)}</div>` : ""}
   ${ach.length ? `<ul class="pach">${ach.map(([c, t, d]) => `<li><span class="aw ${c.startsWith("att-") ? "att-badge " + c : c}">${esc(t)}</span><span class="small">${esc(d)}</span></li>`).join("")}</ul>` : '<p class="small">No awards yet. Their first one could be next month!</p>'}` : ""}
