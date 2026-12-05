@@ -1295,8 +1295,63 @@ function viewStandings() {
   </div></section>`;
 }
 
+/* ---------- home page (weekly message from management) ---------- */
+const HOME_FROM = "David Hahne", HOME_TITLE = "Project Manager";
+const HOME_START = "2026-11-30"; // first Monday of the rotation
+const HOME_MESSAGES = [
+  "Welcome to the IMAP Recognition Board. This board exists for one reason: so the work you do out there doesn't go unnoticed. Every crash you clear, every driver you help and every lane you open back up makes our roads safer. I'm proud of this team, and I'm thankful for each of you.",
+  "When everyone else is heading away from a crash, you're heading toward it. That takes a kind of courage most people never see. Thank you for showing up for the people of this state every single shift.",
+  "Night shift, thank you. You work the hours when traffic is fast, visibility is low and help is far away, and you do it with professionalism. Day shift, the same goes for you in the rush-hour grind. It takes all of us.",
+  "Safety is the only thing more important than the job itself. Set your cones, mind your positioning and watch each other's backs. I want every one of you going home the same way you came in.",
+  "I keep hearing from troopers, DOT partners and stranded drivers about how you treated them. Calm, respectful, helpful. That reputation is something this team built, one stop at a time. Thank you for protecting it.",
+  "Holidays mean more traffic, longer days and time away from your families. I know what that costs you. Thank you for keeping the roads moving so everyone else can get home to theirs.",
+  "Some calls stay with you. If one is weighing on you, talk to your supervisor or a teammate. Taking care of yourself is part of taking care of the job, and this team has your back.",
+  "Winter weather is here. Black ice, bridges and low visibility make every stop riskier. Slow down, give yourself space and trust your training. I'd rather a lane stay closed a few extra minutes than see anyone hurt.",
+  "Recognition doesn't only come from management. When a coworker does something great, give them kudos on the board. A few words from you can make someone's whole week.",
+  "Every assist you make is someone's bad day getting a little better: a flat tire fixed, a scared driver calmed down, a crash scene made safe. That's the work, and you do it well. Thank you.",
+  "Teamwork is what makes IMAP work. The handoffs between shifts, the backup on a big scene, the radio call that says 'I've got it.' Thank you for being the kind of team people can count on.",
+  "To our newer operators: you're learning one of the toughest jobs on the road, and you're doing it well. Ask questions, lean on the people around you and keep going. To our veterans: thank you for teaching them.",
+  "A clean month of attendance might not make headlines, but it matters. When you show up on time and ready, your crew can count on you and the roads stay covered. Thank you for being dependable.",
+  "Look back at what this team handled this year: crashes, debris, disabled vehicles and long scenes in rough weather. You did it with skill and heart. I couldn't be prouder of this group.",
+  "Every Monday there's a new Skill Challenge on the board. It's a chance to sharpen your scene setup and learn from each other's ideas. Give it a try this week. The best answers get a shout-out.",
+  "Thank you for the long shifts, the early mornings, the cold nights and the hot afternoons on the shoulder. What you do keeps this state moving, and I don't say it often enough: thank you."
+];
+function homeWeek() {
+  const start = new Date(HOME_START + "T00:00:00"), now = new Date();
+  const wk = Math.max(0, Math.floor((now - start) / (7 * 86400000)));
+  const monday = new Date(start.getTime() + wk * 7 * 86400000);
+  return { i: wk % HOME_MESSAGES.length, label: monday.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) };
+}
+const HOME_KEY = "imap-home-seen";
+function homeDue() {
+  if (MODE !== "main") return false;
+  const h = location.hash.slice(1);
+  if (h === "home") return true;
+  if (h) return false;
+  try { return sessionStorage.getItem(HOME_KEY) !== "1"; } catch (_) { return true; }
+}
+function homeHtml() {
+  const { i, label } = homeWeek();
+  const o = myOp(), first = o ? (o.first || o.name.split(" ")[0]) : "";
+  const msg = HOME_MESSAGES[i];
+  return `<div class="home">
+  <header class="home-top"><img class="home-logo" src="/logo.png" alt="Incident Clear logo" width="96" height="62"><a class="pri home-enter" href="#month" data-act="home-enter">Open the IMAP Board <span aria-hidden="true">→</span></a></header>
+  <main class="home-main">
+    <p class="home-kicker">IMAP Recognition Board</p>
+    <h1 class="home-hi">${first ? `Welcome back, ${esc(first)}.` : "Welcome to the team."}</h1>
+    <article class="home-card" aria-labelledby="home-msg-h">
+      <div class="home-tag">A message from management · Week of ${esc(label)}</div>
+      <h2 id="home-msg-h" class="sr">Message from ${esc(HOME_FROM)}</h2>
+      <p class="home-msg">${esc(msg)}</p>
+      <div class="home-sig"><div class="home-av" aria-hidden="true">${esc(HOME_FROM.split(" ").map((w) => w[0]).join(""))}</div><div><strong>${esc(HOME_FROM)}</strong><div class="small">${esc(HOME_TITLE)}, Incident Clear</div></div></div>
+    </article>
+    <p class="small home-foot">A new message every Monday.</p>
+  </main>
+  <div class="home-stripe" aria-hidden="true"><i></i><b></b></div></div>`;
+}
 function render() {
   if (AUTH !== "ok") { root.innerHTML = viewAuth(); return; }
+  if (S && homeDue() && !notInvited() && !needsPw() && !askPush && !needsProfile() && !editingProfile) { root.innerHTML = homeHtml(); window.scrollTo(0, 0); return; }
   const t = tab();
   if (S && supOk() && (t === "chat" || !chatSeen())) markChatSeen();
   let body;
@@ -1308,7 +1363,7 @@ function render() {
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
   else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
-  root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
+  root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
@@ -1332,6 +1387,7 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
+  if (a === "home-enter") { e.preventDefault(); try { sessionStorage.setItem(HOME_KEY, "1"); } catch (_) {} if (location.hash !== "#month") location.hash = "#month"; else render(); window.scrollTo(0, 0); return; }
   if (a === "askpush-on") { b.disabled = true; b.textContent = "Turning on…"; pushOn().then(() => { askPush = false; render(); }); return; }
   if (a === "askpush-done") { askPush = false; return render(); }
   if (a === "push-on" || a === "push-off") { b.disabled = true; (a === "push-on" ? pushOn() : pushOff()).then(paintPushRows); return; }

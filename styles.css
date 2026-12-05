@@ -263,3 +263,20 @@ h2 .plink{font-weight:inherit}
 .alert-picks .picks{max-height:240px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px 10px}
 .alert-picks .pick{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px;margin:0}
 .alert-picks .pick input{width:auto;min-height:0}
+.home{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--asph);color:#fff}
+.home-top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px max(5vw,16px)}
+.home-logo{background:#fff;border-radius:12px;padding:6px 10px;width:auto;height:46px}
+.home-enter{display:inline-flex;align-items:center;gap:8px;min-height:48px;padding:0 20px;border-radius:999px;background:#fff;color:var(--deep);font-weight:800;text-decoration:none;font-size:16px;box-shadow:0 6px 18px rgba(0,20,50,.25)}
+.home-enter:hover{background:#eaf2fb}
+.home-main{flex:1;width:min(760px,100%);margin:0 auto;padding:24px max(5vw,16px) 40px;display:flex;flex-direction:column;gap:14px}
+.home-kicker{margin:8px 0 0;font-size:13px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:#b3cce2}
+.home-hi{margin:0 0 8px;font-size:clamp(32px,7vw,52px);line-height:1.05;font-weight:900;letter-spacing:-.02em;text-wrap:balance}
+.home-card{background:var(--bg);color:var(--ink);border-radius:20px;padding:clamp(22px,5vw,36px);box-shadow:0 20px 50px rgba(0,20,50,.3);border-top:8px solid var(--or)}
+.home-tag{font-size:13px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--orInk);margin-bottom:14px}
+.home-msg{margin:0;font-size:clamp(19px,3.2vw,24px);line-height:1.55;font-weight:500;text-wrap:pretty}
+.home-sig{display:flex;align-items:center;gap:12px;margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.home-av{width:48px;height:48px;border-radius:50%;background:var(--asph);color:#fff;font-weight:900;display:flex;align-items:center;justify-content:center}
+.home-foot{color:#b3cce2;text-align:center;margin:6px 0 0}
+.home-stripe{display:flex;height:10px}.home-stripe i{flex:72;background:var(--or)}.home-stripe b{flex:28;background:var(--deep)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.logo-link{display:inline-flex}
