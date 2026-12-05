@@ -439,7 +439,7 @@ function viewRoster() {
   const mine = new Set(myKeys().map(canonKey));
   const isAll = (v) => !v || /^all/i.test(v);
   const supNames = new Set(S.sups.map((x) => low(x.name)));
-  const mgmt = S.sups.filter((x) => isAll(x.zone));
+  const mgmt = S.sups.filter((x) => isAll(x.zone)).sort((a, b) => acctRank(a.email) - acctRank(b.email) || a.name.localeCompare(b.name));
   const zones = [...S.settings.zones, "Unassigned"], shifts = [...S.settings.shifts, "Unassigned"];
   const norm = (v, list) => (v && list.includes(v) && v !== "Unassigned" ? v : "Unassigned");
   const groups = [];
@@ -882,10 +882,19 @@ async function trackAccount() {
     else if (!a.first || !a.last || Date.now() - new Date(a.last).getTime() > 3600000 || a.name !== name) { const p = { lastSeen: now, name }; if (!a.first) p.firstSeen = now; await patchItemFields(C.acct, a.id, p); a.last = now; a.name = name; if (!a.first) a.first = now; }
   } catch (_) {}
 }
+function acctRank(email) {
+  const s = S.sups.find((o) => o.email === email), t = low(s && s.title);
+  if (/regional/.test(t)) return 0;
+  if (/manager|director/.test(t)) return 1;
+  if (adminEmails().includes(email)) return 2;
+  if (s) return 3;
+  return S.ops.some((x) => x.email === email) ? 4 : 5;
+}
 function acctRole(email) {
-  if (adminEmails().includes(email)) return "Admin";
-  const s = S.sups.find((o) => o.email === email);
-  if (s) return s.title || "Supervisor";
+  const s = S.sups.find((o) => o.email === email), admin = adminEmails().includes(email);
+  if (s && s.title) return s.title + (admin ? " · Admin" : "");
+  if (admin) return "Admin";
+  if (s) return "Supervisor";
   const o = S.ops.find((x) => x.email === email);
   return o ? "Operator" + (o.unit ? " · Unit " + o.unit : "") : "No profile yet";
 }
@@ -920,7 +929,7 @@ function viewNotInvited() {
 }function viewAccounts() {
   setTimeout(mountCaptchas, 0);
   const extra = S.ops.filter((o) => o.email && !S.acct.some((a) => a.email === o.email)).map((o) => ({ email: o.email, name: o.name, first: "", last: "" }));
-  const list = [...S.acct, ...extra].sort((a, b) => String(b.last).localeCompare(String(a.last)) || String(a.name).localeCompare(String(b.name)));
+  const list = [...S.acct, ...extra].sort((a, b) => acctRank(a.email) - acctRank(b.email) || String(a.name).localeCompare(String(b.name)));
   const when = (a) => (a.id && !a.pwOk ? "Still on temporary password · " : "") + (a.first ? `Joined ${esc(fmtAt(a.first))} · Last signed in ${esc(fmtAt(a.last))}` : a.id ? "Account created · hasn't signed in yet" : "Signed up before tracking started");
   return `<section><h2>Accounts (${list.length})</h2><p class="lead">Everyone who has signed in to the board. For security, nobody can see or type in someone else's password. Tap <strong>Send password reset</strong> and they'll get an email with a link to set a new one.</p><div class="card" style="margin-bottom:20px"><h3>Create an account for someone</h3><p class="small">Set a temporary password and share it with them. They can change it any time with Forgot password? on the sign-in page.</p><form data-form="acct-create"><div class="f2"><label>First name<input name="first" required autocomplete="off"></label><label>Last name<input name="last" required autocomplete="off"></label></div><div class="f2"><label>Work email<input name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="name@incidentclear.com"></label><label>Temporary password<input name="password" type="text" required minlength="6" autocapitalize="off" spellcheck="false" autocomplete="off"></label></div><div class="cap-box"></div><button class="pri">Create account</button></form></div>${list.length ? `<div class="card"><ul class="list">${list.map((a) => `<li><div><strong>${esc(a.name || a.email)}</strong> <span class="tag">${esc(acctRole(a.email))}</span><div class="small">${esc(a.email)}</div><div class="small">${when(a)}</div></div><div class="row" style="margin-top:0"><button class="ghost" data-act="acct-reset" data-email="${esc(a.email)}">Send password reset</button></div></li>`).join("")}</ul></div>` : '<div class="card empty"><p>No one has signed in yet.</p></div>'}<p class="small" style="margin-top:16px">People show up here when they sign in. To delete someone's account completely, use your Wix dashboard under Contacts → Site Members.</p></section>`;
 }function viewPasscodes() {
