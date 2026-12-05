@@ -8,7 +8,7 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points", "chair"]);
 const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
 
@@ -184,6 +184,7 @@ async function load() {
     if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
     if (notifSeen === null) setTimeout(pollNotifs, 0);
     if (dmSeen === null) setTimeout(pollDMs, 0);
+    if (!CCM.length) setTimeout(pollCC, 0);
   } catch (e) {
     loadError = "The board couldn't load. Check your connection and tap Refresh.";
   }
@@ -300,8 +301,8 @@ async function pollChat() {
   } catch (e) {}
 }
 (function chatLoop() {
-  const wait = tab() === "chat" || tab() === "messages" ? 5000 : 20000;
-  setTimeout(() => { (document.visibilityState === "visible" ? Promise.all([pollChat(), pollNotifs(), pollDMs()]) : Promise.resolve()).finally(chatLoop); }, wait);
+  const wait = tab() === "chat" || tab() === "messages" || tab() === "teamchat" ? 5000 : 20000;
+  setTimeout(() => { (document.visibilityState === "visible" ? Promise.all([pollChat(), pollNotifs(), pollDMs(), pollCC()]) : Promise.resolve()).finally(chatLoop); }, wait);
 })();
 const SUG_CATS = ["Equipment & trucks", "Safety", "Scheduling", "Training", "Morale & recognition", "Other"];
 const SUG_STATUS = ["New", "Under review", "Planned", "Done", "Not planned"];
@@ -424,6 +425,68 @@ function viewAttSup() {
   <p class="small">Everything else is automatic: streaks, Bronze/Silver/Gold/Platinum badges, points in the standings and the Wall of Fame. Every mark is saved with who marked it and when.</p></details>
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "late", "Late", rec)}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
+}
+/* ---------- company chat ---------- */
+const CC = "CompanyChat", CC_SEEN = "imap-cc-seen";
+let CCM = [];
+function ccSeen() { try { return localStorage.getItem(CC_SEEN) || ""; } catch (_) { return ""; } }
+function ccMarkSeen() { const last = CCM[CCM.length - 1]; if (!last) return; try { if (String(last.at) > ccSeen()) localStorage.setItem(CC_SEEN, String(last.at)); } catch (_) {} }
+function ccUnread() { const seen = ccSeen(), mine = new Set(myKeys()); return seen ? CCM.filter((m) => String(m.at) > seen && !mine.has(m.from)).length : 0; }
+function ccBadge() { const n = ccUnread(); return `<span class="cbadge" data-ccbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span>`; }
+function personOf(key) {
+  const i = key.indexOf(":"), t = key.slice(0, i), id = key.slice(i + 1);
+  let o = null, su = null, email = "";
+  if (t === "op") { o = op(id); email = o && o.email || ""; }
+  else if (t === "sup") { su = S.sups.find((x) => x.id === id) || null; email = su && su.email || ""; }
+  else email = id;
+  if (email) { o = o || S.ops.find((x) => x.email === email) || null; su = su || S.sups.find((x) => x.email === email) || null; }
+  return { o, su, admin: !!email && adminEmails().includes(email) };
+}
+function awardsHtml(key) {
+  const { o, su, admin } = personOf(key), out = [];
+  if (admin) out.push('<span class="aw aw-role">Admin</span>');
+  else if (su) out.push('<span class="aw aw-role">Supervisor</span>');
+  if (o) {
+    const oom = S.oom.filter((x) => x.op === o.id).length;
+    const cb = S.cb.filter((x) => x.win && x.op === o.id).length;
+    const sk = S.scen.reduce((n, sc) => n + sc.resp.filter((r) => r.shout && r.op === o.id).length, 0);
+    if (oom) out.push(`<span class="aw aw-oom" title="Operator of the Month">Op of the Month${oom > 1 ? " ×" + oom : ""}</span>`);
+    if (cb) out.push(`<span class="aw aw-cb" title="Most Improved Operator">Most Improved${cb > 1 ? " ×" + cb : ""}</span>`);
+    if (sk) out.push(`<span class="aw aw-sk" title="Skill Challenge shout-outs">Skill shout-out${sk > 1 ? " ×" + sk : ""}</span>`);
+    const n = attNow(o.id);
+    if (n) out.push(attBadge(n));
+  }
+  return out.join("");
+}
+function ccName(m) { return m.author || keyName(m.from); }
+function ccHtml() {
+  const mine = new Set(myKeys());
+  return CCM.length ? CCM.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${esc(ccName(m))}</strong><span class="aw-row">${awardsHtml(m.from)}</span><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("cc|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hi to the team!</p>';
+}
+function viewCompanyChat() {
+  ccMarkSeen();
+  return `<section><h2>Company Chat</h2><p class="lead">One chat for everyone at IMAP: drivers, supervisors and the program lead. Badges next to each name show the awards they've earned.</p>
+  <p class="note">Everyone can see this chat. Keep it friendly and work-appropriate. Messages may be reviewed by management.</p>
+  <div class="card"><div class="msgs" id="cc-msgs">${ccHtml()}</div>
+  <form data-form="cc" class="chatform"><label>Message<textarea name="text" required rows="3" placeholder="Write to the whole team"></textarea></label><button class="pri">Send</button></form></div></section>`;
+}
+async function pollCC() {
+  if (AUTH !== "ok" || !S || !ME) return;
+  try {
+    const page = await queryItems(CC, { sort: [{ field: "sentAt", direction: "desc" }], limit: 150 });
+    const rows = page.items.map((r) => ({ id: r._id, from: r.fromKey || "", author: r.author || "", text: r.message || "", at: r.sentAt || "" })).reverse();
+    const sig = (l) => l.map((m) => m.id).join(",");
+    const changed = sig(rows) !== sig(CCM);
+    CCM = rows;
+    if (!ccSeen()) ccMarkSeen();
+    if (tab() === "teamchat") {
+      const el = document.getElementById("cc-msgs");
+      if (el && changed) { const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80; el.innerHTML = ccHtml(); if (atBottom) el.scrollTop = el.scrollHeight; }
+      if (document.visibilityState === "visible") ccMarkSeen();
+    }
+    const n = ccUnread();
+    document.querySelectorAll("[data-ccbadge]").forEach((el) => { el.hidden = !n; el.textContent = n > 99 ? "99+" : String(n); });
+  } catch (_) {}
 }
 /* ---------- direct messages ---------- */
 const DM = "DirectMessages";
@@ -1041,14 +1104,15 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
-  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "messages" ? dmBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
+  ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
   if (t === "chat") { const el = document.getElementById("msgs"); if (el) el.scrollTop = el.scrollHeight; }
   if (S) updateChatBadges();
   if (t === "messages") { const el = document.getElementById("dm-msgs"); if (el) el.scrollTop = el.scrollHeight; }
+  if (t === "teamchat") { const el = document.getElementById("cc-msgs"); if (el) el.scrollTop = el.scrollHeight; }
 }
 function setStatus(s) { status = s ? "· " + s : ""; const el = document.getElementById("status"); if (el) el.textContent = status; }
 
@@ -1076,6 +1140,7 @@ root.addEventListener("click", (e) => {
   if (a === "del" && /^op\|/.test(key || "") && !supOk()) return;
   if (a === "del" && /^sup\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^msg\|/.test(key || "") && !isAdmin()) return;
+  if (a === "del" && /^cc\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^sug\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^kudo\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^adj\|/.test(key || "") && !isAdmin()) return;
@@ -1110,6 +1175,7 @@ root.addEventListener("click", (e) => {
       else if (kind === "kudo") { await removeItem(C.kudo, id); S.kudos = S.kudos.filter((x) => x.id !== id); }
       else if (kind === "sug") { await removeItem(C.sug, id); S.sug = S.sug.filter((x) => x.id !== id); }
       else if (kind === "sup") { await removeItem(C.sup, id); S.sups = S.sups.filter((x) => x.id !== id); }
+      else if (kind === "cc") { await removeItem(CC, id); CCM = CCM.filter((x) => x.id !== id); }
       else if (kind === "msg") { await removeItem(C.chat, id); S.chat = S.chat.filter((x) => x.id !== id); }
       else if (kind === "cb") { const ck = (S.cb.find((x) => x.id === id) || {}).kudo; if (ck) { await removeItem(C.kudo, ck); S.kudos = S.kudos.filter((x) => x.id !== ck); } await removeItem(C.cb, id); S.cb = S.cb.filter((x) => x.id !== id); }
     }, "Removed");
@@ -1396,6 +1462,15 @@ root.addEventListener("submit", (e) => {
     const row = { scenarioId: s.id, operatorId: g("op"), response: g("text"), shoutOut: false, judgedBy: g("judge") };
     if (score !== null) row.score = score;
     return save(async () => { const it = await insertItem(C.resp, row); s.resp.push({ id: it._id, op: row.operatorId, text: row.response, score, shout: false, judge: row.judgedBy }); }, "Response added");
+  }
+  if (kind === "cc") {
+    pendingPop = null;
+    const text = g("text");
+    if (!text) return;
+    const from = meKey();
+    if (!from) { setStatus("Set up your profile first"); return; }
+    const row = { fromKey: from, author: myName() || ME.email, message: text, sentAt: new Date().toISOString() };
+    return save(async () => { const it = await insertItem(CC, row); CCM.push({ id: it._id, from, author: row.author, text, at: row.sentAt }); ccMarkSeen(); await notify(peopleNamed(text, false), { kind: "mention", title: `${row.author} mentioned you in Company Chat`, body: text, link: "/index.html#teamchat" }); }, "Sent");
   }
   if (kind === "dm" || kind === "dm-new") {
     pendingPop = null;

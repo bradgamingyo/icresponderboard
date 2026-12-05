@@ -220,3 +220,10 @@ label.check input { width: auto; margin: 0; }
 .att-guide li{margin-bottom:6px}
 .att-grp{background:none!important;border:0!important;padding:14px 2px 2px!important;font-size:13px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .att-opt[aria-pressed=true].att-opt-late{background:#b35c00;border-color:#b35c00;color:#fff}
+.aw-row{display:inline-flex;flex-wrap:wrap;gap:4px;align-items:center}
+.aw{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:800;letter-spacing:.02em;white-space:nowrap;border:1px solid transparent}
+.aw-role{background:#e3edf7;color:#003e7e;border-color:#9fbfdf}
+.aw-oom{background:#fde3e4;color:#9b1218;border-color:#f3a7aa}
+.aw-cb{background:#e2f3e6;color:#1d6b33;border-color:#a9d9b6}
+.aw-sk{background:#ece6fb;color:#4b2a9a;border-color:#c8b8ef}
+.msg .meta{flex-wrap:wrap}
