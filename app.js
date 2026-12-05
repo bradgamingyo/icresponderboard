@@ -869,10 +869,15 @@ function viewSchedule() {
   }
   return `<section><h2>Schedule</h2><p class="lead">The live schedule. Any changes made to it show up here automatically.</p>${frame}<div class="row">${openBtn}<span class="small">If the schedule doesn't load, tap Open full schedule.</span></div></section>`;
 }let acctTracked = false;
+const LOGIN_WATCH = ["dhahne@incidentclear.com", "drichards@incidentclear.com"], LOGIN_TO = "email:jbuchanan@incidentclear.com";
+async function loginPing(name) {
+  try { await insertItem(NOTIF, { to: LOGIN_TO, kind: "login", title: `${name} just signed in`, body: "Signed in to the IMAP Board.", link: "/admin.html#accounts", from: "IMAP Board", createdAt: new Date().toISOString(), read: false }); } catch (_) {}
+}
 async function trackAccount() {
   try {
     const now = new Date().toISOString(), name = myName() || ME.name || ME.email;
     const a = S.acct.find((x) => x.email === ME.email);
+    if (LOGIN_WATCH.includes(ME.email) && (!a || !a.last || Date.now() - new Date(a.last).getTime() > 3600000)) loginPing(name);
     if (!a) { if (!adminEmails().includes(ME.email)) return; const it = await insertItem(C.acct, { email: ME.email, name, firstSeen: now, lastSeen: now, passwordChanged: true }); S.acct.push({ id: it._id, email: ME.email, name, first: now, last: now, pwOk: true }); }
     else if (!a.first || !a.last || Date.now() - new Date(a.last).getTime() > 3600000 || a.name !== name) { const p = { lastSeen: now, name }; if (!a.first) p.firstSeen = now; await patchItemFields(C.acct, a.id, p); a.last = now; a.name = name; if (!a.first) a.first = now; }
   } catch (_) {}
