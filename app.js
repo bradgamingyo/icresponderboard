@@ -35,7 +35,7 @@ function viewProfile() {
   const o = myOp();
   const first = o ? (o.first || o.name.split(" ")[0]) : "";
   const last = o ? (o.last || o.name.split(" ").slice(1).join(" ")) : "";
-  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name, unit number, phone or bio." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><label>Phone number <span class="small">(optional, shows on your profile so coworkers can reach you)</span><input name="phone" type="tel" autocomplete="tel" placeholder="e.g. 336-555-0123" value="${esc(o ? o.phone || "" : "")}"></label><label>Bio <span class="small">(optional, up to 300 characters, shows on your profile)</span><textarea name="bio" rows="3" maxlength="300" placeholder="e.g. 5 years on the road, ask me about heavy-duty recoveries">${esc(o ? o.bio || "" : "")}</textarea></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
+  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name, unit number, phone or bio." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><label>Phone number <span class="small">(optional, shows on your profile so coworkers can reach you)</span><input name="phone" type="tel" autocomplete="tel" placeholder="e.g. 336-555-0123" value="${esc(o ? o.phone || "" : "")}"></label><label>Bio <span class="small">(optional, up to 300 characters, shows on your profile)</span><textarea name="bio" rows="3" maxlength="300" placeholder="e.g. 5 years on the road, ask me about heavy-duty recoveries">${esc(o ? o.bio || "" : "")}</textarea></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div>${o ? `<div class="card" style="max-width:520px;margin-top:16px"><h3>Phone alerts</h3><div class="push-row" id="push-row-prof">${pushRowHtml(true)}</div></div>` : ""}</section>`;
 }async function initAuth() {
   ME = await currentUser();
   AUTH = !ME ? "out" : ME.work ? "ok" : "wrong";
@@ -82,7 +82,7 @@ root.addEventListener("click", (e) => {
   e.preventDefault();
   e.stopImmediatePropagation();
   if (b.dataset.act === "auth-mode") { if (authBusy) return; authMode = b.dataset.m || "in"; authErr = ""; authInfo = ""; render(); return; }
-  if (b.dataset.act === "profile" || b.dataset.act === "profile-cancel") { editingProfile = b.dataset.act === "profile"; profileNote = ""; render(); window.scrollTo(0, 0); return; }
+  if (b.dataset.act === "profile" || b.dataset.act === "profile-cancel") { editingProfile = b.dataset.act === "profile"; profileNote = ""; render(); window.scrollTo(0, 0); if (editingProfile && typeof refreshPushState === "function") refreshPushState(); return; }
   if (b.dataset.act === "acct-reset") {
     const em = b.dataset.email;
     b.disabled = true; b.textContent = "Sending…";
@@ -681,10 +681,14 @@ async function refreshPushState() {
   if (!pushSupported()) { pushState = isIOS() && !isStandalone() ? "ios-install" : "unsupported"; return; }
   if (Notification.permission === "denied") { pushState = "denied"; return; }
   try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); pushState = sub ? "on" : "off"; } catch (_) { pushState = "off"; }
-  const el = document.getElementById("push-row"); if (el) el.innerHTML = pushRowHtml();
+  paintPushRows();
 }
-function pushRowHtml() {
-  if (pushState === "on") return '<span class="small">📱 Phone alerts are on for this device.</span><button class="ghost" data-act="push-off">Turn off</button>';
+function paintPushRows() {
+  const el = document.getElementById("push-row"); if (el) { el.innerHTML = pushRowHtml(); el.hidden = !el.innerHTML; }
+  const pr = document.getElementById("push-row-prof"); if (pr) pr.innerHTML = pushRowHtml(true);
+}
+function pushRowHtml(inProfile) {
+  if (pushState === "on") return inProfile ? '<span class="small">📱 Phone alerts are <strong>on</strong> for this device.</span><button type="button" class="ghost" data-act="push-off">Turn off phone alerts</button>' : "";
   if (pushState === "off" || pushState === "unknown") return '<span class="small">📱 Get alerts on this device even when the board is closed.</span><button class="pri" data-act="push-on">Turn on phone alerts</button>';
   if (pushState === "ios-install") return '<span class="small">📱 On iPhone, add the board to your Home Screen first (Share → Add to Home Screen), open it from the icon, then turn on phone alerts here.</span>';
   if (pushState === "denied") return '<span class="small">📱 Alerts are blocked for this site. Allow notifications for icresponderboard.com in your phone or browser settings, then come back here.</span>';
@@ -830,7 +834,7 @@ function notifBell() {
   return `<button class="icon-btn bell" data-act="notif" aria-label="Notifications" aria-expanded="${notifOpen}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cbadge" data-notifbadge${n ? "" : " hidden"}>${n > 99 ? "99+" : n}</span></button>`;
 }
 function notifPanel() {
-  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div class="push-row" id="push-row">${pushRowHtml()}</div><div id="notif-list">${notifListHtml()}</div></div>` : "";
+  return notifOpen ? `<div class="notif-panel" role="dialog" aria-label="Notifications"><div class="np-head"><strong>Notifications</strong><div class="row" style="margin:0;gap:6px"><button class="ghost" data-act="notif-all">Mark all read</button><button class="ghost" data-act="notif" aria-label="Close notifications">✕</button></div></div><div class="push-row" id="push-row"${pushRowHtml() ? "" : " hidden"}>${pushRowHtml()}</div><div id="notif-list">${notifListHtml()}</div></div>` : "";
 }
 function viewKudos() {
   const names = [...new Set([...S.ops, ...S.sups].map((o) => o.name))].sort((a, b) => a.localeCompare(b));
@@ -1319,7 +1323,7 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
-  if (a === "push-on" || a === "push-off") { b.disabled = true; (a === "push-on" ? pushOn() : pushOff()).then(() => { const el = document.getElementById("push-row"); if (el) el.innerHTML = pushRowHtml(); }); return; }
+  if (a === "push-on" || a === "push-off") { b.disabled = true; (a === "push-on" ? pushOn() : pushOff()).then(paintPushRows); return; }
   if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) { pollNotifs(); refreshPushState(); } return; }
   if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
   if (a === "refresh") { setStatus("Refreshing…"); return load().then(() => setStatus("Up to date")); }
