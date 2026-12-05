@@ -35,7 +35,7 @@ function viewProfile() {
   const o = myOp();
   const first = o ? (o.first || o.name.split(" ")[0]) : "";
   const last = o ? (o.last || o.name.split(" ").slice(1).join(" ")) : "";
-  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name or unit number." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><label>Phone number <span class="small">(optional, shows on your profile so coworkers can reach you)</span><input name="phone" type="tel" autocomplete="tel" placeholder="e.g. 336-555-0123" value="${esc(o ? o.phone || "" : "")}"></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
+  return `<section><h2>${o ? "Your profile" : "Set up your profile"}</h2><p class="lead">${o ? "Update your name, unit number, phone or bio." : "Welcome! Tell us who you are. Your name fills in automatically when you answer the Skill Challenge, give kudos or send a suggestion."}</p>${profileNote ? `<p class="note">${esc(profileNote)}</p>` : ""}<div class="card" style="max-width:520px"><form data-form="profile"><div class="f2"><label>First name<input name="first" required autocomplete="given-name" value="${esc(first)}"></label><label>Last name<input name="last" required autocomplete="family-name" value="${esc(last)}"></label></div><label>Unit number<input name="unit" required inputmode="numeric" autocomplete="off" placeholder="e.g. 360" value="${esc(o ? o.unit : "")}"></label><label>Phone number <span class="small">(optional, shows on your profile so coworkers can reach you)</span><input name="phone" type="tel" autocomplete="tel" placeholder="e.g. 336-555-0123" value="${esc(o ? o.phone || "" : "")}"></label><label>Bio <span class="small">(optional, up to 300 characters, shows on your profile)</span><textarea name="bio" rows="3" maxlength="300" placeholder="e.g. 5 years on the road, ask me about heavy-duty recoveries">${esc(o ? o.bio || "" : "")}</textarea></label><p class="small">Signed in as ${esc(ME ? ME.email : "")}</p><div class="row" style="margin-top:0"><button class="pri">${o ? "Save profile" : "Continue"}</button>${o ? '<button type="button" class="ghost" data-act="profile-cancel">Cancel</button>' : ""}</div></form></div></section>`;
 }async function initAuth() {
   ME = await currentUser();
   AUTH = !ME ? "out" : ME.work ? "ok" : "wrong";
@@ -152,7 +152,7 @@ async function load() {
     const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
     const st = set[0];
     S = {
-      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "" })),
+      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "", bio: r.bio || "" })),
       sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", phone: r.phone || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
@@ -479,6 +479,7 @@ function profileHtml() {
   return `<div class="pmodal-back" data-act="person-close"></div><div class="pmodal" role="dialog" aria-modal="true" aria-label="${esc(name)}'s profile">
   <button type="button" class="ghost pclose" data-act="person-close" aria-label="Close profile">✕</button>
   <div class="phead"><div class="pav" aria-hidden="true">${esc(name.split(" ").map((w) => w[0] || "").join("").slice(0, 2).toUpperCase())}</div><div><h2>${esc(name)}</h2><div class="aw-row">${admin ? '<span class="aw aw-role">Admin</span>' : su ? '<span class="aw aw-role">Supervisor</span>' : ""}${su && su.title ? `<span class="small">${esc(su.title)}</span>` : ""}</div>${where ? `<div class="small" style="margin-top:4px">${esc(where)}</div>` : ""}</div></div>
+  ${o && o.bio ? `<p class="pbio">${esc(o.bio)}</p>` : self && o ? '<p class="small pbio-empty">Add a short bio from the Profile button at the top.</p>' : ""}
   ${self ? "" : `<button type="button" class="pri pmsg" data-act="person-msg" data-k="${esc(canonKey(profKey))}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> Message ${esc(name.split(" ")[0])}</button>`}
   <h3>Contact</h3><ul class="pinfo">
   ${email ? `<li><span class="small">Work email</span><a href="mailto:${esc(email)}">${esc(email)}</a></li>` : ""}
@@ -1429,11 +1430,12 @@ root.addEventListener("submit", (e) => {
         || null;
     }
     const phone = g("phone").replace(/[^0-9+()\- .]/g, "").slice(0, 20);
-    const fields = { name, firstName: first, lastName: last, unit, email: ME.email, phone };
+    const bio = g("bio").slice(0, 300);
+    const fields = { name, firstName: first, lastName: last, unit, email: ME.email, phone, bio };
     const target = o;
     save(async () => {
-      if (target) { await patchItemFields(C.ops, target.id, fields); Object.assign(target, { name, first, last, unit, email: ME.email, phone }); }
-      else { const it = await insertItem(C.ops, { ...fields, zone: "Unassigned", shift: "Unassigned" }); S.ops.push({ id: it._id, name, first, last, unit, email: ME.email, phone, zone: "Unassigned", shift: "Unassigned" }); }
+      if (target) { await patchItemFields(C.ops, target.id, fields); Object.assign(target, { name, first, last, unit, email: ME.email, phone, bio }); }
+      else { const it = await insertItem(C.ops, { ...fields, zone: "Unassigned", shift: "Unassigned" }); S.ops.push({ id: it._id, name, first, last, unit, email: ME.email, phone, bio, zone: "Unassigned", shift: "Unassigned" }); }
       editingProfile = false; profileNote = "";
     }, "Profile saved");
     return;

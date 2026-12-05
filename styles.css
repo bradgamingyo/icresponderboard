@@ -256,3 +256,5 @@ h2 .plink{font-weight:inherit}
 .ract{display:flex;gap:8px;flex:none}
 .icon-btn.sm{background:transparent;border:1px solid var(--line);color:var(--asph)}
 .icon-btn.sm:hover{background:var(--panel)}
+.pbio{margin:14px 0 0;white-space:pre-wrap;line-height:1.5}
+.pbio-empty{margin:12px 0 0}
