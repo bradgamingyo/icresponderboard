@@ -8,7 +8,7 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["attendance", "Attendance"], ["roster", "Roster"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points", "chair"]);
 const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
 
@@ -425,6 +425,34 @@ function viewAttSup() {
   <p class="small">Everything else is automatic: streaks, Bronze/Silver/Gold/Platinum badges, points in the standings and the Wall of Fame. Every mark is saved with who marked it and when.</p></details>
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "late", "Late", rec)}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
+}
+/* ---------- roster ---------- */
+const PHONE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>';
+const MAIL_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>';
+function rosterRow(key, name, tag, unit, phone, mine) {
+  const q = low([name, unit, tag].join(" "));
+  return `<li class="rrow" data-q="${esc(q)}"><div class="rmain">${personLink(key, name)}${tag ? ` <span class="aw aw-role">${esc(tag)}</span>` : ""}<span class="small">${unit ? "Unit #" + esc(unit) : ""}</span></div><div class="ract">${phone ? `<a class="icon-btn sm" href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}" aria-label="Call ${esc(name)}">${PHONE_SVG}</a>` : ""}${mine ? "" : `<button type="button" class="icon-btn sm" data-act="person-msg" data-k="${esc(canonKey(key))}" aria-label="Message ${esc(name)}">${MAIL_SVG}</button>`}</div></li>`;
+}
+function viewRoster() {
+  const mine = new Set(myKeys().map(canonKey));
+  const isAll = (v) => !v || /^all/i.test(v);
+  const supNames = new Set(S.sups.map((x) => low(x.name)));
+  const mgmt = S.sups.filter((x) => isAll(x.zone));
+  const zones = [...S.settings.zones, "Unassigned"], shifts = [...S.settings.shifts, "Unassigned"];
+  const norm = (v, list) => (v && list.includes(v) && v !== "Unassigned" ? v : "Unassigned");
+  const groups = [];
+  zones.forEach((z) => shifts.forEach((sh) => {
+    const ops = S.ops.filter((o) => !supNames.has(low(o.name)) && norm(o.zone, zones) === z && norm(o.shift, shifts) === sh).sort((a, b) => a.name.localeCompare(b.name));
+    const sups = z === "Unassigned" ? [] : S.sups.filter((x) => !isAll(x.zone) && x.zone === z && (sh === "Unassigned" ? false : isAll(x.shift) ? sh === S.settings.shifts[0] : x.shift === sh));
+    if (ops.length || sups.length) groups.push({ title: z === "Unassigned" ? "Not assigned yet" : !ops.length && sups.every((x) => isAll(x.shift)) ? `${z} · All shifts` : `${z} · ${sh === "Unassigned" ? "No shift yet" : sh + " shift"}`, ops, sups });
+  }));
+  const total = S.ops.filter((o) => !supNames.has(low(o.name))).length + S.sups.length;
+  return `<section><h2>Roster</h2><p class="lead">Everyone on the IMAP team, by zone and shift. Tap a name to see their profile, or use the buttons to call or message them.</p>
+  <label class="rsearch">Search the roster<input type="search" id="roster-q" placeholder="Name or unit number" autocomplete="off"></label>
+  <p class="small" id="roster-count">${total} people</p>
+  ${mgmt.length ? `<div class="card rgroup"><h3>Management</h3><ul class="list rlist">${mgmt.map((x) => rosterRow("sup:" + x.id, x.name, x.title || "Management", "", x.phone || "", mine.has(canonKey("sup:" + x.id)))).join("")}</ul></div>` : ""}
+  ${groups.map((g) => `<div class="card rgroup"><h3>${esc(g.title)} <span class="small">(${g.ops.length + g.sups.length})</span></h3><ul class="list rlist">${g.sups.map((x) => { const o = S.ops.find((y) => low(y.name) === low(x.name)); return rosterRow("sup:" + x.id, x.name, "Supervisor", o ? o.unit : "", x.phone || (o && o.phone) || "", mine.has(canonKey("sup:" + x.id))); }).join("")}${g.ops.map((o) => rosterRow("op:" + o.id, o.name, "", o.unit, o.phone || "", mine.has(canonKey("op:" + o.id)))).join("")}</ul></div>`).join("")}
+  <p class="small" id="roster-none" hidden>No one matches that search.</p></section>`;
 }
 /* ---------- people profiles ---------- */
 let profKey = "";
@@ -1156,7 +1184,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
@@ -1636,7 +1664,16 @@ window.addEventListener("pointermove", (e) => {
 });
 window.addEventListener("pointerup", () => { drag = null; });
 window.addEventListener("pointercancel", () => { drag = null; });
-root.addEventListener("input", (e) => { if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value; });
+root.addEventListener("input", (e) => {
+  if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value;
+  if (e.target.id === "roster-q") {
+    const q = low(e.target.value);
+    let shown = 0;
+    document.querySelectorAll(".rgroup").forEach((g) => { let n = 0; g.querySelectorAll(".rrow").forEach((r) => { const ok = !q || r.dataset.q.includes(q); r.hidden = !ok; if (ok) n++; }); g.hidden = !n; shown += n; });
+    const c = document.getElementById("roster-count"); if (c) c.textContent = shown + (shown === 1 ? " person" : " people");
+    const none = document.getElementById("roster-none"); if (none) none.hidden = !!shown;
+  }
+});
 root.addEventListener("click", (e) => { const l = e.target.closest("[data-notif-id]"); if (l) { markNotifs([l.dataset.notifId]); notifOpen = false; } }, true);
 window.addEventListener("hashchange"
 , () => { openScript = null; tabMenu = false; notifOpen = false; if (tab() !== "messages") dmWith = ""; render(); window.scrollTo(0, 0); });
