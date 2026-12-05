@@ -9,7 +9,7 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points", "chair"]);
 const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
 
@@ -717,6 +717,52 @@ async function pushOff() {
     setStatus("Phone alerts turned off");
   } catch (_) {}
 }
+/* ---------- admin: custom alerts ---------- */
+let alertHist = null, alertSending = false;
+const ALERT_LINKS = [["/index.html#month", "Main board"], ["/index.html#teamchat", "Company Chat"], ["/index.html#kudos", "Kudos"], ["/index.html#skills", "Skill Challenge"], ["/index.html#attendance", "Attendance"], ["/index.html#roster", "Roster"], ["/index.html#schedule", "Schedule"], ["/supervisor.html#nominate", "Supervisor Panel"]];
+function alertGroups() {
+  const g = [["all", "Everyone (operators and supervisors)"], ["ops", "All operators"], ["sups", "Supervisors and admins"]];
+  const seen = new Set();
+  S.ops.forEach((o) => { if (o.zone && o.zone !== "Unassigned" && o.shift && o.shift !== "Unassigned") seen.add(o.zone + "|" + o.shift); });
+  [...seen].sort().forEach((k) => { const [z, sh] = k.split("|"); g.push(["crew:" + k, `${z} · ${sh} shift`]); });
+  return g;
+}
+function alertRecipients(group, picks) {
+  const keys = new Set();
+  const staff = () => { S.sups.forEach((x) => keys.add(personKey("sup", x))); adminEmails().forEach((e) => keys.add("email:" + e)); };
+  const supNames = new Set(S.sups.map((x) => low(x.name)));
+  const opsOnly = S.ops.filter((o) => !supNames.has(low(o.name)));
+  if (group === "all") { S.ops.forEach((o) => keys.add(personKey("op", o))); staff(); }
+  else if (group === "ops") opsOnly.forEach((o) => keys.add(personKey("op", o)));
+  else if (group === "sups") staff();
+  else if (group.startsWith("crew:")) { const [z, sh] = group.slice(5).split("|"); S.ops.filter((o) => o.zone === z && o.shift === sh).forEach((o) => keys.add(personKey("op", o))); S.sups.filter((x) => x.zone === z && (x.shift === sh || /^all/i.test(x.shift || ""))).forEach((x) => keys.add(personKey("sup", x))); }
+  else if (group === "pick") picks.forEach((k) => keys.add(k));
+  return [...keys].filter(Boolean);
+}
+async function loadAlertHist() {
+  try {
+    const page = await queryItems(NOTIF, { filters: [{ field: "kind", op: "eq", value: "announce" }], sort: [{ field: "createdAt", direction: "desc" }], limit: 500 });
+    const b = {};
+    page.items.forEach((r) => { const k = r.batch || r.createdAt; const x = b[k] = b[k] || { title: r.title, body: r.body, at: r.createdAt, from: r.from, n: 0, read: 0 }; x.n++; if (r.read) x.read++; });
+    alertHist = Object.values(b).sort((a, c) => String(c.at).localeCompare(String(a.at))).slice(0, 15);
+  } catch (_) { alertHist = []; }
+  if (tab() === "alerts") render();
+}
+function viewAlerts() {
+  if (!isAdmin()) return viewAdminLocked();
+  if (alertHist === null) { alertHist = []; loadAlertHist(); }
+  const people = [...S.sups.map((x) => ["sup", x]), ...S.ops.filter((o) => !S.sups.some((x) => low(x.name) === low(o.name))).map((o) => ["op", o])].sort((a, b) => a[1].name.localeCompare(b[1].name));
+  return `<section><h2>Send an alert</h2><p class="lead">Send your own announcement. It shows up in everyone's 🔔 bell, pops up on screen if they have the board open, and goes to their phone if they turned on phone alerts.</p>
+  <div class="two"><div class="card"><form data-form="alert">
+  <label>Title<input name="title" required maxlength="80" placeholder="e.g. Safety meeting Friday 7 AM"></label>
+  <label>Message<textarea name="body" required rows="4" maxlength="220" placeholder="Keep it short. Phones show about two lines."></textarea></label>
+  <label>Send to<select name="group" data-role="alert-group">${alertGroups().map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}<option value="pick">Pick specific people…</option></select></label>
+  <fieldset class="alert-picks" data-for="alert-picks" hidden><legend class="small">Choose people</legend><div class="picks">${people.map(([k, o]) => `<label class="pick"><input type="checkbox" name="pick" value="${esc(personKey(k, o))}"> ${esc(o.name)}</label>`).join("")}</div></fieldset>
+  <label>When they tap it, open<select name="link">${ALERT_LINKS.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select></label>
+  <label class="row" style="margin:0;gap:8px;align-items:center;font-weight:600"><input type="checkbox" name="me" style="width:auto;min-height:0"> Also send to me (good for testing)</label>
+  <div class="row"><button class="pri"${alertSending ? " disabled" : ""}>${alertSending ? "Sending…" : "Send alert"}</button></div></form></div>
+  <div class="card"><h3>Recently sent</h3>${alertHist && alertHist.length ? `<ul class="list">${alertHist.map((h) => `<li><div><strong>${esc(h.title)}</strong><div class="small">${esc(h.body)}</div><div class="small">${esc(fmtAt(h.at))} · ${esc(h.from || "")} · sent to ${h.n} · read by ${h.read}</div></div></li>`).join("")}</ul>` : '<p class="small">No alerts sent yet.</p>'}</div></div></section>`;
+}
 /* ---------- notifications ---------- */
 const NOTIF = "Notifications";
 let NOTIFS = [], notifOpen = false, notifSeen = null;
@@ -1248,7 +1294,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
@@ -1610,6 +1656,30 @@ root.addEventListener("submit", (e) => {
     if (score !== null) row.score = score;
     return save(async () => { const it = await insertItem(C.resp, row); s.resp.push({ id: it._id, op: row.operatorId, text: row.response, score, shout: false, judge: row.judgedBy }); }, "Response added");
   }
+  if (kind === "alert") {
+    if (!isAdmin() || alertSending) return;
+    pendingPop = null;
+    const title = g("title").slice(0, 80), body = g("body").slice(0, 220), group = g("group"), link = g("link") || "/index.html#month";
+    if (!title || !body) return;
+    let keys = alertRecipients(group, d.getAll("pick").map(String));
+    const mine = new Set(myKeys());
+    keys = keys.filter((k) => !mine.has(k));
+    if (d.get("me")) keys.push("email:" + ME.email);
+    if (!keys.length) { setStatus("Pick at least one person"); return; }
+    if (confirmKey !== "alert-send") { confirmKey = "alert-send"; const btn = f.querySelector("button.pri"); if (btn) btn.textContent = `Tap again to send to ${keys.length} ${keys.length === 1 ? "person" : "people"}`; return; }
+    confirmKey = null;
+    alertSending = true; render();
+    const batch = "a" + Date.now(), at = new Date().toISOString(), from = myName() || ME.email;
+    (async () => {
+      let ok = 0;
+      for (const to of keys) { try { await insertItem(NOTIF, { to, kind: "announce", batch, title: "📢 " + title, body, link, from, createdAt: at, read: false }); ok++; setStatus(`Sending… ${ok}/${keys.length}`); } catch (_) {} }
+      alertSending = false; alertHist = null;
+      setStatus(`Alert sent to ${ok} ${ok === 1 ? "person" : "people"}`);
+      render();
+      showPop({ t: "Alert sent", m: `"${title}" went to ${ok} ${ok === 1 ? "person" : "people"}.`, s: "People with phone alerts turned on get it within about a minute." });
+    })();
+    return;
+  }
   if (kind === "pwchange") {
     pendingPop = null;
     const p1 = String(d.get("pw1") || ""), p2 = String(d.get("pw2") || "");
@@ -1706,6 +1776,7 @@ root.addEventListener("submit", (e) => {
 });
 
 root.addEventListener("change", (e) => {
+  if (e.target.dataset.role === "alert-group") { const fs = e.target.form.querySelector("[data-for=alert-picks]"); if (fs) fs.hidden = e.target.value !== "pick"; return; }
   if (e.target.dataset.role === "pwshow") { e.target.form.querySelectorAll("input[name^=pw]").forEach((i) => { i.type = e.target.checked ? "text" : "password"; }); return; }
   if (e.target.dataset.role !== "prog") return;
   const isCb = e.target.value === "cb";

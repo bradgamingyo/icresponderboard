@@ -259,3 +259,7 @@ h2 .plink{font-weight:inherit}
 .pbio{margin:14px 0 0;white-space:pre-wrap;line-height:1.5}
 .pbio-empty{margin:12px 0 0}
 .push-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;margin:4px 0 10px;border:1px dashed var(--line);border-radius:10px}
+.alert-picks{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 12px}
+.alert-picks .picks{max-height:240px;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:2px 10px}
+.alert-picks .pick{display:flex;align-items:center;gap:8px;font-weight:500;min-height:36px;margin:0}
+.alert-picks .pick input{width:auto;min-height:0}
