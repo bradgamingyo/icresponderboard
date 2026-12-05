@@ -1297,30 +1297,68 @@ function viewStandings() {
 
 /* ---------- home page (weekly message from management) ---------- */
 const HOME_FROM = "David Hahne", HOME_TITLE = "Project Manager";
-const HOME_START = "2026-11-30"; // first Monday of the rotation
-const HOME_MESSAGES = [
-  "Welcome to the IMAP Recognition Board. This board exists for one reason: so the work you do out there doesn't go unnoticed. Every crash you clear, every driver you help and every lane you open back up makes our roads safer. I'm proud of this team, and I'm thankful for each of you.",
-  "When everyone else is heading away from a crash, you're heading toward it. That takes a kind of courage most people never see. Thank you for showing up for the people of this state every single shift.",
-  "Night shift, thank you. You work the hours when traffic is fast, visibility is low and help is far away, and you do it with professionalism. Day shift, the same goes for you in the rush-hour grind. It takes all of us.",
-  "Safety is the only thing more important than the job itself. Set your cones, mind your positioning and watch each other's backs. I want every one of you going home the same way you came in.",
-  "I keep hearing from troopers, DOT partners and stranded drivers about how you treated them. Calm, respectful, helpful. That reputation is something this team built, one stop at a time. Thank you for protecting it.",
-  "Holidays mean more traffic, longer days and time away from your families. I know what that costs you. Thank you for keeping the roads moving so everyone else can get home to theirs.",
-  "Some calls stay with you. If one is weighing on you, talk to your supervisor or a teammate. Taking care of yourself is part of taking care of the job, and this team has your back.",
-  "Winter weather is here. Black ice, bridges and low visibility make every stop riskier. Slow down, give yourself space and trust your training. I'd rather a lane stay closed a few extra minutes than see anyone hurt.",
-  "Recognition doesn't only come from management. When a coworker does something great, give them kudos on the board. A few words from you can make someone's whole week.",
-  "Every assist you make is someone's bad day getting a little better: a flat tire fixed, a scared driver calmed down, a crash scene made safe. That's the work, and you do it well. Thank you.",
-  "Teamwork is what makes IMAP work. The handoffs between shifts, the backup on a big scene, the radio call that says 'I've got it.' Thank you for being the kind of team people can count on.",
-  "To our newer operators: you're learning one of the toughest jobs on the road, and you're doing it well. Ask questions, lean on the people around you and keep going. To our veterans: thank you for teaching them.",
-  "A clean month of attendance might not make headlines, but it matters. When you show up on time and ready, your crew can count on you and the roads stay covered. Thank you for being dependable.",
-  "Look back at what this team handled this year: crashes, debris, disabled vehicles and long scenes in rough weather. You did it with skill and heart. I couldn't be prouder of this group.",
-  "Every Monday there's a new Skill Challenge on the board. It's a chance to sharpen your scene setup and learn from each other's ideas. Give it a try this week. The best answers get a shout-out.",
-  "Thank you for the long shifts, the early mornings, the cold nights and the hot afternoons on the shoulder. What you do keeps this state moving, and I don't say it often enough: thank you."
+// One message per week, Monday to Sunday. Holiday weeks line up with the 2026-27 calendar. After the last week it starts over.
+const HOME_SCHEDULE = [
+  ["2026-11-30", "Welcome", "Welcome to the IMAP Recognition Board. This board exists for one reason: so the work you do out there doesn't go unnoticed. Every crash you clear, every driver you help and every lane you open back up makes our roads safer. I'm proud of this team, and I'm thankful for each of you."],
+  ["2026-12-07", "Courage", "When everyone else is heading away from a crash, you're heading toward it. That takes a kind of courage most people never see. Thank you for showing up for the people of this state every single shift."],
+  ["2026-12-14", "Winter weather", "Winter weather is here. Black ice, bridges and low visibility make every stop riskier. Slow down, give yourself space and trust your training. I'd rather a lane stay closed a few extra minutes than see anyone hurt."],
+  ["2026-12-21", "Christmas", "Merry Christmas. Holiday traffic means longer days and time away from your families, and I know what that costs you. Thank you for keeping the roads moving so everyone else can get home to theirs. Stay safe out there this week."],
+  ["2026-12-28", "New Year", "As this year wraps up, look back at what this team handled: crashes, debris, disabled vehicles and long scenes in rough weather. You did it with skill and heart. New Year's Eve brings impaired drivers, so watch your back this week. Happy New Year."],
+  ["2027-01-04", "Fresh start", "A new year and a fresh start. My goal for this team is simple: everyone goes home safe, every shift. Set your cones, mind your positioning and look out for each other. Let's make this our best year yet."],
+  ["2027-01-11", "Night shift", "Night shift, this one is for you. You work the hours when traffic is fast, visibility is low and help is far away, and you do it with professionalism. Thank you for owning the dark hours."],
+  ["2027-01-18", "MLK Day", "This Monday we honor Dr. Martin Luther King Jr., who said life's most persistent question is what we are doing for others. You answer that question every shift. Thank you for a career built on serving people on their worst days."],
+  ["2027-01-25", "Ice and bridges", "Bridges and overpasses freeze first, and that's where spin-outs stack up. When conditions are bad, give yourself extra room and keep your head on a swivel. No call is worth getting hurt over."],
+  ["2027-02-01", "Teamwork", "Teamwork is what makes IMAP work. The handoffs between shifts, the backup on a big scene, the radio call that says 'I've got it.' Thank you for being the kind of team people can count on."],
+  ["2027-02-08", "Kudos", "Recognition doesn't only come from management. When a coworker does something great, give them kudos on the board. A few words from you can make someone's whole week."],
+  ["2027-02-15", "Presidents' Day", "Holiday weekends mean heavier traffic and more calls. Thank you for working while others are off, and for staying sharp when the roads get busy. It doesn't go unnoticed."],
+  ["2027-02-22", "Taking care", "Some calls stay with you. If one is weighing on you, talk to your supervisor or a teammate. Taking care of yourself is part of taking care of the job, and this team has your back."],
+  ["2027-03-01", "New and veteran", "To our newer operators: you're learning one of the toughest jobs on the road, and you're doing it well. Ask questions and lean on the people around you. To our veterans: thank you for teaching them."],
+  ["2027-03-08", "Clocks change", "Clocks spring forward this Sunday. Darker mornings and tired drivers are a risky mix for the next couple of weeks, so take extra care on early calls and get your rest."],
+  ["2027-03-15", "St. Patrick's Day", "St. Patrick's Day is Wednesday, and that usually means more impaired drivers on the road. Stay alert on every stop, use your lights and position your truck to protect yourself."],
+  ["2027-03-22", "Easter travel", "Easter weekend brings families on the road and spring storms in the forecast. Thank you for being the ones who keep traffic moving and help people get where they're going. Happy Easter to you and yours."],
+  ["2027-03-29", "Spring rain", "Spring rain means hydroplaning, low visibility and slick shoulders. Slow down on approach and give yourself a safe place to work. A careful setup protects you and everyone on scene."],
+  ["2027-04-05", "Distracted driving", "April is Distracted Driving Awareness Month. Every day you see what a look at a phone can cause. Set up big, stay visible and never assume a driver sees you."],
+  ["2027-04-12", "Reputation", "I keep hearing from troopers, DOT partners and stranded drivers about how you treated them. Calm, respectful, helpful. That reputation is something this team built one stop at a time. Thank you for protecting it."],
+  ["2027-04-19", "Every assist", "Every assist you make is someone's bad day getting a little better: a flat tire fixed, a scared driver calmed down, a crash scene made safe. That's the work, and you do it well. Thank you."],
+  ["2027-04-26", "Work Zone Awareness Week", "This is National Work Zone Awareness Week. Every scene you work is a work zone, and every one of you deserves to go home safe. Thank you for doing a dangerous job the right way, and keep pushing drivers to slow down and move over."],
+  ["2027-05-03", "Mother's Day", "Mother's Day is this Sunday. To the moms on this team and the families who support all of us while we work nights, weekends and holidays: thank you. We couldn't do this without you."],
+  ["2027-05-10", "Dependability", "A clean month of attendance might not make headlines, but it matters. When you show up on time and ready, your crew can count on you and the roads stay covered. Thank you for being dependable."],
+  ["2027-05-17", "Handoffs", "Good handoffs make good shifts. Share what you saw, what's still open and what to watch for. The small things you pass along keep the next crew safe."],
+  ["2027-05-24", "Memorial Day weekend", "Memorial Day weekend is one of the busiest travel times of the year. Stay sharp and patient out there. And as we head into the weekend, let's remember the men and women who gave everything for this country."],
+  ["2027-05-31", "Memorial Day", "This Monday is Memorial Day, when we honor those who died serving our country. To the veterans and military families on this team, thank you. Hurricane season also starts this week, so let's be ready for whatever the weather brings."],
+  ["2027-06-07", "Summer heat", "Summer heat is here. Drink water before you're thirsty, take shade when you can and watch each other for signs of heat exhaustion. Long scenes on hot pavement take a real toll."],
+  ["2027-06-14", "Father's Day", "Juneteenth is Saturday and Father's Day is Sunday. To the dads on this team, and to everyone who spends holidays on the road so others can be with their families: thank you."],
+  ["2027-06-21", "Summer travel", "Summer vacation traffic is in full swing: packed cars, trailers and drivers in unfamiliar places. Be patient, be visible and remember that a calm voice can turn a stranded family's day around."],
+  ["2027-06-28", "Fourth of July", "Happy Fourth of July. Holiday traffic, fireworks and impaired drivers all hit at once this week. Stay alert, protect your scene and look out for each other. Thank you for keeping the roads safe while the country celebrates."],
+  ["2027-07-05", "Halfway", "We're halfway through the year, and I'm proud of what this team has done. Thank you for the long shifts, the tough scenes and the professionalism you bring every day. Let's finish the year strong."],
+  ["2027-07-12", "Scene safety", "Scene safety is everything. Position your truck to protect, set your taper early and keep an escape route in mind. Habits keep you safe when a driver doesn't see you."],
+  ["2027-07-19", "Give kudos", "Who helped you out lately? Maybe a teammate who covered a call or backed you up on a big scene. Take a minute to give them kudos on the board. Recognition means more when it comes from your crew."],
+  ["2027-07-26", "Summer storms", "Pop-up summer storms can turn a dry road slick in minutes. Watch the sky, slow down on approach and give yourself extra room. Your safety comes first."],
+  ["2027-08-02", "Back to school", "School is starting back up, so watch for school buses, kids at stops and parents in a hurry. Mornings and afternoons get busier, so plan for it and stay patient."],
+  ["2027-08-09", "Mentors", "Some of the best lessons on this job come from the person next to you. Thank you to everyone who takes the time to show a newer operator the right way to do it. That's how this team keeps getting better."],
+  ["2027-08-16", "Checking in", "This job asks a lot of you. If you're running on empty, say something. Talk to your supervisor or a teammate. Asking for help is a sign of strength, and this team has your back."],
+  ["2027-08-23", "Professionalism", "How you carry yourself on scene matters. A calm, professional responder makes a scary moment feel under control. Thank you for representing Incident Clear so well."],
+  ["2027-08-30", "Labor Day weekend", "Labor Day weekend means heavy traffic and long travel days. Stay sharp, protect your scenes and look out for each other. Thank you for working while others are on the road."],
+  ["2027-09-06", "Labor Day", "Happy Labor Day. This holiday honors people who work hard to keep this country running, and that's you. This Saturday also marks September 11th, so let's remember the first responders who ran toward danger that day."],
+  ["2027-09-13", "Hurricane season", "We're in the heart of hurricane season. If storms come, it will be all hands on deck. Keep your gear ready, stay informed and take care of your own family's plans too."],
+  ["2027-09-20", "Fall roads", "Fall is here. Wet leaves, low sun and earlier sunsets change how the roads behave. Adjust your approach and stay visible."],
+  ["2027-09-27", "Keep learning", "Every Monday there's a new Skill Challenge on the board. It's a chance to sharpen your scene setup and learn from each other's ideas. The best answers get a shout-out, so give it a try this week."],
+  ["2027-10-04", "Behind the scenes", "Not every win makes the news. A crash cleared fast, a secondary crash prevented, a lane opened before rush hour. Those are the wins that matter most, and you deliver them every week. Thank you."],
+  ["2027-10-11", "Shorter days", "Days are getting shorter and more of your work happens in the dark. Lights, reflective gear and smart truck placement matter more than ever. Be seen, be safe."],
+  ["2027-10-18", "School buses", "Buses are on the road every morning and afternoon. Watch for them, watch for kids and help keep traffic moving safely around them. Thank you for looking out for our communities."],
+  ["2027-10-25", "Halloween", "Halloween is Sunday. Expect kids out after dark and more impaired drivers on the road. Stay extra alert this weekend, and have a safe and happy Halloween."],
+  ["2027-11-01", "Clocks fall back", "Clocks fall back this Sunday, and evening rush hour will be in the dark. Drivers take time to adjust, so give yourself more room and stay visible on every stop."],
+  ["2027-11-08", "Veterans Day", "Thursday is Veterans Day. To the veterans on this team: thank you for your service to our country, and for the service you continue on our roads every day."],
+  ["2027-11-15", "Crash Responder Safety Week", "November is when the country recognizes crash responders like you. Every year, responders are struck on the side of the road, and that's why we push drivers to slow down and move over. Thank you for the risks you take, and please, stay safe."],
+  ["2027-11-22", "Thanksgiving", "Happy Thanksgiving. This week is one of the busiest travel times of the year, and I'm thankful for every one of you: for the long shifts, the tough scenes and the care you bring to every call. I'm proud to work alongside this team."]
 ];
 function homeWeek() {
-  const start = new Date(HOME_START + "T00:00:00"), now = new Date();
+  const now = new Date();
+  const start = new Date(HOME_SCHEDULE[0][0] + "T00:00:00");
   const wk = Math.max(0, Math.floor((now - start) / (7 * 86400000)));
   const monday = new Date(start.getTime() + wk * 7 * 86400000);
-  return { i: wk % HOME_MESSAGES.length, label: monday.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) };
+  const entry = HOME_SCHEDULE[wk % HOME_SCHEDULE.length];
+  return { msg: entry[2], topic: entry[1], label: monday.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) };
 }
 const HOME_KEY = "imap-home-seen";
 function homeDue() {
@@ -1331,9 +1369,8 @@ function homeDue() {
   try { return sessionStorage.getItem(HOME_KEY) !== "1"; } catch (_) { return true; }
 }
 function homeHtml() {
-  const { i, label } = homeWeek();
+  const { msg, label } = homeWeek();
   const o = myOp(), first = o ? (o.first || o.name.split(" ")[0]) : "";
-  const msg = HOME_MESSAGES[i];
   return `<div class="home">
   <header class="home-top"><img class="home-logo" src="/logo.png" alt="Incident Clear logo" width="96" height="62"><a class="pri home-enter" href="#month" data-act="home-enter">Open the IMAP Board <span aria-hidden="true">→</span></a></header>
   <main class="home-main">
