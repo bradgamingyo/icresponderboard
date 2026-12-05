@@ -890,7 +890,15 @@ function notInvited() {
   if (S.sups.some((o) => o.email && o.email === ME.email)) return false;
   return !S.acct.some((a) => a.email === ME.email);
 }
-let pwNote = "";
+let pwNote = "", askPush = false;
+function viewAskPush() {
+  const st = pushState;
+  const body = st === "ios-install"
+    ? `<p>To get alerts on an iPhone, the board has to be on your Home Screen first:</p><ol class="steps"><li>In Safari, tap <strong>•••</strong> or <strong>Share</strong>, then <strong>Add to Home Screen</strong>.</li><li>Open the board from the new icon.</li><li>Tap the 🔔 bell at the top and turn on phone alerts.</li></ol><div class="row"><button class="pri" data-act="askpush-done">Got it, continue</button></div>`
+    : st === "denied" ? `<p>Notifications are blocked for this site. You can allow them later in your phone or browser settings.</p><div class="row"><button class="pri" data-act="askpush-done">Continue</button></div>`
+    : `<p>Get a heads-up on your phone when someone messages you, mentions you, nominates you or scores your Skill Challenge answer, even when the board is closed.</p><div class="row"><button class="pri" data-act="askpush-on">Turn on phone alerts</button><button class="ghost" data-act="askpush-done">Not now</button></div><p class="small" style="margin-top:10px">You can change this any time from your Profile.</p>`;
+  return `<section><div class="card" style="max-width:520px"><h2>📱 Turn on phone alerts?</h2>${body}</div></section>`;
+}
 function needsPw() { if (!S || !ME || AUTH !== "ok") return false; const a = S.acct.find((x) => x.email === ME.email); return !!a && !a.pwOk; }
 function viewPwChange() {
   return `<section><div class="card" style="max-width:520px"><h2>Choose your own password</h2><p class="lead">Welcome! You signed in with a temporary password. Before you continue, pick a new password that only you know.</p>
@@ -1295,6 +1303,7 @@ function render() {
   if (!S) body = loadError ? `<div class="card empty"><p>${esc(loadError)}</p><button class="pri" data-act="refresh">Try again</button></div>` : '<div class="card empty"><p>Loading the board…</p></div>';
   else if (notInvited()) body = viewNotInvited();
   else if (needsPw()) body = viewPwChange();
+  else if (askPush) body = viewAskPush();
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
@@ -1323,6 +1332,8 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
+  if (a === "askpush-on") { b.disabled = true; b.textContent = "Turning on…"; pushOn().then(() => { askPush = false; render(); }); return; }
+  if (a === "askpush-done") { askPush = false; return render(); }
   if (a === "push-on" || a === "push-off") { b.disabled = true; (a === "push-on" ? pushOn() : pushOff()).then(paintPushRows); return; }
   if (a === "notif") { notifOpen = !notifOpen; render(); if (notifOpen) { pollNotifs(); refreshPushState(); } return; }
   if (a === "notif-all") { markNotifs(NOTIFS.map((x) => x.id)); const el = document.getElementById("notif-list"); if (el) el.innerHTML = notifListHtml(); return; }
@@ -1693,8 +1704,11 @@ root.addEventListener("submit", (e) => {
     setStatus("Saving your password…");
     wixRequest("/_api/iam/authentication/v2/change-password", { body: { newPassword: p1 } }).then(async () => {
       if (a) { try { await patchItemFields(C.acct, a.id, { passwordChanged: true, passwordChangedAt: new Date().toISOString() }); } catch (_) {} a.pwOk = true; }
-      pwNote = ""; setStatus("Password saved"); render();
-      showPop({ t: "Password saved", m: "You're all set. Use your new password next time you sign in." });
+      pwNote = ""; setStatus("Password saved");
+      await refreshPushState();
+      askPush = pushState !== "on" && pushState !== "unsupported";
+      render();
+      showPop({ t: "Password saved", m: "Your new password is set. Use it next time you sign in." });
     }).catch((err) => {
       const code = err && err.code;
       pwNote = code === "STEP_UP_REQUIRED" ? "For security, please sign out, sign back in with your temporary password, and you'll come right back here to finish." : esc((err && err.message) || "Couldn't save the password. Try a different one.");
