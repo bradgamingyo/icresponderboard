@@ -280,3 +280,9 @@ h2 .plink{font-weight:inherit}
 .home-stripe{display:flex;height:10px}.home-stripe i{flex:72;background:var(--or)}.home-stripe b{flex:28;background:var(--deep)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .logo-link{display:inline-flex}
+.home-special{background:#fff8e6;color:#2b2111;border-radius:20px;padding:clamp(22px,5vw,32px);box-shadow:0 16px 40px rgba(0,20,50,.28);border-left:8px solid #f2a93b}
+.home-special h2{margin:0 0 10px;font-size:clamp(24px,4.5vw,32px);font-weight:900;color:#1d2a3b}
+.home-special p{margin:0 0 12px;font-size:17px;line-height:1.6}
+.sp-tag{color:#9a5b00!important}
+.sp-credit{margin-top:16px!important;padding-top:14px;border-top:1px solid #ecd9ad;font-size:15px!important;color:#5a4521}
+.sp-close{margin-top:6px;background:#fff;color:#5a4521;border-color:#e2c98e}

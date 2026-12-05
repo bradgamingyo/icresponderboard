@@ -1360,6 +1360,31 @@ function homeWeek() {
   const entry = HOME_SCHEDULE[wk % HOME_SCHEDULE.length];
   return { msg: entry[2], topic: entry[1], label: monday.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) };
 }
+const HOME_SPECIAL = {
+  "dhahne@incidentclear.com": {
+    title: "David, this one is for you.",
+    body: [
+      "Welcome to the IMAP Recognition Board. As Project Manager, your leadership sets the tone for this entire team, and this board was built to put that leadership into action: one place where every operator's hard work gets seen, celebrated and rewarded.",
+      "Your name is on every certificate and every weekly message, because recognition means the most when it comes from the person leading the team. Thank you for supporting this program, for believing in the people behind it, and for everything you do to keep this team strong and safe."
+    ]
+  },
+  "drichards@incidentclear.com": {
+    title: "Dennis, welcome aboard.",
+    body: [
+      "You're one of the admins behind the IMAP Recognition Board. That means you'll help pick our winners, keep the program fair and make sure great work on the road never goes unnoticed.",
+      "Thank you for helping lead this effort and for the support you give this team every day. Programs like this only work when leaders believe in them, and having you on board means a lot."
+    ]
+  }
+};
+const SPECIAL_KEY = "imap-special-seen-";
+function specialHtml() {
+  const sp = ME && HOME_SPECIAL[ME.email];
+  if (!sp) return "";
+  try { if (localStorage.getItem(SPECIAL_KEY + ME.email) === "1") return ""; } catch (_) {}
+  return `<article class="home-special" aria-labelledby="sp-h"><div class="home-tag sp-tag">A special note for you</div><h2 id="sp-h">${esc(sp.title)}</h2>${sp.body.map((t) => `<p>${esc(t)}</p>`).join("")}
+  <p class="sp-credit">This program was created by <strong>Jacob Buchanan</strong>, IMAP operator, to make sure the people who keep our roads clear get the recognition they deserve.</p>
+  <button class="ghost sp-close" data-act="special-close">Thank you, close this note</button></article>`;
+}
 const HOME_KEY = "imap-home-seen";
 function homeDue() {
   if (MODE !== "main") return false;
@@ -1376,6 +1401,7 @@ function homeHtml() {
   <main class="home-main">
     <p class="home-kicker">IMAP Recognition Board</p>
     <h1 class="home-hi">${first ? `Welcome back, ${esc(first)}.` : "Welcome to the team."}</h1>
+    ${specialHtml()}
     <article class="home-card" aria-labelledby="home-msg-h">
       <div class="home-tag">A message from management · Week of ${esc(label)}</div>
       <h2 id="home-msg-h" class="sr">Message from ${esc(HOME_FROM)}</h2>
@@ -1423,6 +1449,7 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
+  if (a === "special-close") { try { localStorage.setItem(SPECIAL_KEY + ME.email, "1"); } catch (_) {} const el = b.closest(".home-special"); if (el) el.remove(); return; }
   if (a === "home-enter") { e.preventDefault(); try { sessionStorage.setItem(HOME_KEY, "1"); } catch (_) {} if (location.hash !== "#month") location.hash = "#month"; else render(); window.scrollTo(0, 0); return; }
   if (a === "askpush-on") { b.disabled = true; b.textContent = "Turning on…"; pushOn().then(() => { askPush = false; render(); }); return; }
   if (a === "askpush-done") { askPush = false; return render(); }
