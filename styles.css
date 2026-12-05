@@ -213,3 +213,8 @@ label.check input { width: auto; margin: 0; }
 .icon-btn:hover{background:rgba(255,255,255,.22)}
 .icon-btn svg{width:20px;height:20px}
 .top .hdr-actions{flex:1 1 100%}
+.att-guide{margin-bottom:18px}
+.att-guide summary{cursor:pointer;font-weight:800;font-size:18px;min-height:44px;display:flex;align-items:center}
+.att-guide ol.steps{margin-top:8px}
+.att-guide ul{margin:6px 0 0;padding-left:20px}
+.att-guide li{margin-bottom:6px}

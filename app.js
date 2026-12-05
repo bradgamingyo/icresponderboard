@@ -389,6 +389,20 @@ function viewAttSup() {
   const btn = (o, st, label, rec, dis) => `<button type="button" class="att-opt att-opt-${st}" data-act="att" data-op="${esc(o.id)}" data-s="${st}" aria-pressed="${rec && rec.status === st ? "true" : "false"}"${dis ? ` disabled title="Streak saver already used in ${esc(y)}"` : ""}>${label}</button>`;
   return `<section><h2>Attendance · ${esc(mLabel(M))}</h2><p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
   <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
+  <details class="card att-guide"${S.att.some((x) => x.month === M) ? "" : " open"}><summary>How to use this tab</summary>
+  <ol class="steps">
+  <li><strong>Mark once a month, after the last shift.</strong> Use the ‹ › arrows at the top to pick the month you're marking.</li>
+  <li><strong>Mark everyone Clean, then fix the exceptions.</strong> Tap <em>Mark the other … as Clean</em> (tap twice to confirm), then change anyone who wasn't clean.</li>
+  <li><strong>Pick the right button for each operator:</strong>
+    <ul>
+    <li><strong>Clean</strong>: no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean.</li>
+    <li><strong>Missed</strong>: an unexcused call-out, no-show or late arrival. Their streak goes back to zero.</li>
+    <li><strong>Saver</strong>: one unexcused miss you choose to forgive. Their streak keeps going but they get no points that month. Each operator gets one Saver per year; after that the button greys out.</li>
+    </ul></li>
+  <li><strong>Made a mistake?</strong> Just tap a different button. The latest mark is the one that counts.</li>
+  <li><strong>Finish by posting the kudos.</strong> When everyone is marked, tap <em>Post Perfect Attendance kudos</em>. It thanks everyone with a clean month, calls out level-ups and whole-team clean months.</li>
+  </ol>
+  <p class="small">Everything else is automatic: streaks, Bronze/Silver/Gold/Platinum badges, points in the standings and the Wall of Fame. Every mark is saved with who marked it and when.</p></details>
   <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o) => { const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
 }
