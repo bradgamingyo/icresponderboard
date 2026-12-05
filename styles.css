@@ -219,3 +219,4 @@ label.check input { width: auto; margin: 0; }
 .att-guide ul{margin:6px 0 0;padding-left:20px}
 .att-guide li{margin-bottom:6px}
 .att-grp{background:none!important;border:0!important;padding:14px 2px 2px!important;font-size:13px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.att-opt[aria-pressed=true].att-opt-late{background:#b35c00;border-color:#b35c00;color:#fff}

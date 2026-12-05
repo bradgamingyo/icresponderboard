@@ -363,7 +363,7 @@ const attLevel = (n) => (ATT_LEVELS.find(([k]) => n >= k) || [0, ""])[1];
 const attRec = (opId, m) => (S.att || []).find((x) => x.op === opId && x.month === m);
 function attStreak(opId, m) {
   let n = 0, cur = m;
-  for (let i = 0; i < 240; i++) { const r = attRec(opId, cur); if (!r || r.status === "missed") break; n++; cur = shift(cur, -1); }
+  for (let i = 0; i < 240; i++) { const r = attRec(opId, cur); if (!r || r.status === "missed") break; if (r.status !== "late") n++; cur = shift(cur, -1); }
   return n;
 }
 const attNow = (opId) => attRec(opId, M) ? attStreak(opId, M) : attStreak(opId, shift(M, -1));
@@ -373,7 +373,7 @@ function attBadge(n) {
   return lv ? `<span class="att-badge att-${lv.toLowerCase()}">${lv} · ${n} mo</span>` : "";
 }
 function attMilestones() {
-  return (S.att || []).filter((x) => x.status !== "missed").map((x) => ({ ...x, n: attStreak(x.op, x.month) })).filter((x) => x.n === 6 || (x.n >= 12 && x.n % 12 === 0)).map((x) => ({ ...x, level: attLevel(x.n) }));
+  return (S.att || []).filter((x) => x.status === "clean" || x.status === "saver").map((x) => ({ ...x, n: attStreak(x.op, x.month) })).filter((x) => x.n === 6 || (x.n >= 12 && x.n % 12 === 0)).map((x) => ({ ...x, level: attLevel(x.n) }));
 }
 function attTeams(m) {
   const g = {};
@@ -382,7 +382,7 @@ function attTeams(m) {
 }
 function attRewardsCard() {
   return `<div class="card how"><h3>Levels</h3><ul class="list att-levels">${ATT_REWARDS.map(([lv, need]) => `<li><div><span class="att-badge att-${lv.toLowerCase()}">${lv}</span> <strong>${esc(need)}</strong></div></li>`).join("")}</ul>
-  <p class="small" style="margin-top:12px">A clean month means no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies don't break a streak. Each clean month also adds ${S.settings.points.att || 0} point${(S.settings.points.att || 0) === 1 ? "" : "s"} to the yearly standings. Once a year, a supervisor can use a streak saver so one rough month doesn't break your streak.</p></div>`;
+  <p class="small" style="margin-top:12px">A clean month means no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies don't break a streak. A month with a late arrival doesn't add to your streak, but it doesn't reset it either. Each clean month also adds ${S.settings.points.att || 0} point${(S.settings.points.att || 0) === 1 ? "" : "s"} to the yearly standings. Once a year, a supervisor can use a streak saver so one rough month doesn't break your streak.</p></div>`;
 }
 function viewAttMain() {
   const me = myOp();
@@ -405,7 +405,7 @@ function viewAttSup() {
   const posted = S.kudos.some((k) => k.to === kudoTo);
   const teams = attTeams(M);
   const btn = (o, st, label, rec, dis) => `<button type="button" class="att-opt att-opt-${st}" data-act="att" data-op="${esc(o.id)}" data-s="${st}" aria-pressed="${rec && rec.status === st ? "true" : "false"}"${dis ? ` disabled title="Streak saver already used in ${esc(y)}"` : ""}>${label}</button>`;
-  return `<section><h2>Attendance · ${esc(mLabel(M))}</h2>${scopeNote()}<p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
+  return `<section><h2>Attendance · ${esc(mLabel(M))}</h2>${scopeNote()}<p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. <strong>Late</strong> pauses the streak for that month without resetting it. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
   <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${!isAdmin() ? "" : posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
   <details class="card att-guide"${S.att.some((x) => x.month === M) ? "" : " open"}><summary>How to use this tab</summary>
   <ol class="steps">
@@ -414,14 +414,15 @@ function viewAttSup() {
   <li><strong>Pick the right button for each operator:</strong>
     <ul>
     <li><strong>Clean</strong>: no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean.</li>
-    <li><strong>Missed</strong>: an unexcused call-out, no-show or late arrival. Their streak goes back to zero.</li>
+    <li><strong>Late</strong>: showed up late one or more times, but no call-outs or no-shows. The month doesn't count toward their streak and earns no points, but their streak isn't reset.</li>
+    <li><strong>Missed</strong>: an unexcused call-out or no-show. Their streak goes back to zero.</li>
     <li><strong>Saver</strong>: one unexcused miss you choose to forgive. Their streak keeps going but they get no points that month. Each operator gets one Saver per year; after that the button greys out.</li>
     </ul></li>
   <li><strong>Made a mistake?</strong> Just tap a different button. The latest mark is the one that counts.</li>
   <li><strong>Finish by posting the kudos.</strong> When everyone is marked, tap <em>Post Perfect Attendance kudos</em>. It thanks everyone with a clean month, calls out level-ups and whole-team clean months.</li>
   </ol>
   <p class="small">Everything else is automatic: streaks, Bronze/Silver/Gold/Platinum badges, points in the standings and the Wall of Fame. Every mark is saved with who marked it and when.</p></details>
-  <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
+  <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "late", "Late", rec)}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
 }
 /* ---------- direct messages ---------- */
