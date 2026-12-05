@@ -1345,7 +1345,6 @@ function homeHtml() {
       <p class="home-msg">${esc(msg)}</p>
       <div class="home-sig"><div class="home-av" aria-hidden="true">${esc(HOME_FROM.split(" ").map((w) => w[0]).join(""))}</div><div><strong>${esc(HOME_FROM)}</strong><div class="small">${esc(HOME_TITLE)}, Incident Clear</div></div></div>
     </article>
-    <p class="small home-foot">A new message every Monday.</p>
   </main>
   <div class="home-stripe" aria-hidden="true"><i></i><b></b></div></div>`;
 }
