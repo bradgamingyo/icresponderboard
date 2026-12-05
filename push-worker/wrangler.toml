@@ -1,0 +1,13 @@
+name = "imap-push"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Runs every minute to send phone alerts
+[triggers]
+crons = ["* * * * *"]
+
+# Public settings (the two secret ones are added in the Cloudflare dashboard)
+[vars]
+WIX_SITE_ID = "4183c7e5-a043-49ad-b238-946adc2feb48"
+VAPID_PUBLIC = "BItfqygN7twGv_NsxChmKSHuTPnl4rdIzlWdb6-ZR97OOIUmJ-x2viUpFVGp4vzFXDkPsYm2Pgy06nwY5zrcMOI"
+VAPID_SUBJECT = "mailto:jbuchanan@incidentclear.com"
