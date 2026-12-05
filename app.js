@@ -202,7 +202,25 @@ async function save(fn, okMsg = "Saved") {
 }
 
 /* ---------- views ---------- */
-const opOptions = (sel, filter) => '<option value="">Choose operator…</option>' + S.ops.filter(filter || (() => true)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => `<option value="${esc(o.id)}"${o.id === sel ? " selected" : ""}>${esc(o.name)} · ${esc(o.zone)} ${esc(o.shift)}</option>`).join("");
+function supScope() {
+  if (isAdmin()) return null;
+  const su = mySup();
+  if (!su) return null;
+  const zAll = !su.zone || /^all/i.test(su.zone), sAll = !su.shift || /^all/i.test(su.shift);
+  return zAll && sAll ? null : { zone: zAll ? "" : su.zone, shift: sAll ? "" : su.shift };
+}
+function scopeOk(o) {
+  const sc = supScope();
+  if (!sc || !o) return true;
+  const zUn = !o.zone || o.zone === "Unassigned", sUn = !o.shift || o.shift === "Unassigned";
+  return (!sc.zone || zUn || o.zone === sc.zone) && (!sc.shift || zUn || sUn || o.shift === sc.shift);
+}
+const crewOk = (o) => MODE !== "sup" || scopeOk(o);
+function scopeNote() {
+  const sc = MODE === "sup" ? supScope() : null;
+  return sc ? `<p class="note">Showing your crew only: <strong>${esc([sc.zone, sc.shift ? sc.shift + " shift" : ""].filter(Boolean).join(" · "))}</strong>.</p>` : "";
+}
+const opOptions = (sel, filter) => '<option value="">Choose operator…</option>' + S.ops.filter(crewOk).filter(filter || (() => true)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => `<option value="${esc(o.id)}"${o.id === sel ? " selected" : ""}>${esc(o.name)} · ${esc(o.zone)} ${esc(o.shift)}</option>`).join("");
 const critTags = (c) => c && c.length ? `<div class="small">${c.map(esc).join(" · ")}</div>` : "";
 const noRoster = () => S.ops.length ? "" : '<p class="note">No operators yet. Add your crew under <a href="/supervisor.html#standings">Standings &amp; Roster</a> in the Supervisor Panel first.</p>';
 const delBtn = (key, label) => `<button class="ghost" data-act="del" data-key="${esc(key)}">${confirmKey === key ? "Tap again to confirm" : esc(label)}</button>`;
@@ -381,14 +399,14 @@ function viewAttMain() {
 function viewAttSup() {
   if (!supOk()) return viewLocked("panel");
   const y = M.slice(0, 4);
-  const ops = S.ops.slice().sort((a, b) => (a.zone + a.shift + a.name).localeCompare(b.zone + b.shift + b.name));
+  const ops = S.ops.filter(scopeOk).sort((a, b) => (a.zone + a.shift + a.name).localeCompare(b.zone + b.shift + b.name));
   const unmarked = ops.filter((o) => !attRec(o.id, M)).length;
   const kudoTo = `Perfect Attendance · ${mLabel(M)}`;
   const posted = S.kudos.some((k) => k.to === kudoTo);
   const teams = attTeams(M);
   const btn = (o, st, label, rec, dis) => `<button type="button" class="att-opt att-opt-${st}" data-act="att" data-op="${esc(o.id)}" data-s="${st}" aria-pressed="${rec && rec.status === st ? "true" : "false"}"${dis ? ` disabled title="Streak saver already used in ${esc(y)}"` : ""}>${label}</button>`;
-  return `<section><h2>Attendance · ${esc(mLabel(M))}</h2><p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
-  <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
+  return `<section><h2>Attendance · ${esc(mLabel(M))}</h2>${scopeNote()}<p class="lead">At the end of each month, mark each operator. <strong>Clean</strong> = no call-outs, no-shows or late arrivals. Approved time off, sick days with a note and family emergencies still count as Clean. <strong>Saver</strong> keeps one rough month from breaking a streak, once a year, and earns no points.</p>${noRoster()}
+  <div class="row" style="margin:-8px 0 18px">${unmarked ? `<button class="pri" data-act="att-all">${confirmKey === "att-all" ? `Tap again to mark ${unmarked} as Clean` : `Mark the other ${unmarked} as Clean`}</button>` : ""}${!isAdmin() ? "" : posted ? '<span class="small ok">Kudos posted for this month</span>' : `<button class="ghost" data-act="att-kudo">Post Perfect Attendance kudos</button>`}</div>
   <details class="card att-guide"${S.att.some((x) => x.month === M) ? "" : " open"}><summary>How to use this tab</summary>
   <ol class="steps">
   <li><strong>Mark once a month, after the last shift.</strong> Use the ‹ › arrows at the top to pick the month you're marking.</li>
@@ -403,7 +421,7 @@ function viewAttSup() {
   <li><strong>Finish by posting the kudos.</strong> When everyone is marked, tap <em>Post Perfect Attendance kudos</em>. It thanks everyone with a clean month, calls out level-ups and whole-team clean months.</li>
   </ol>
   <p class="small">Everything else is automatic: streaks, Bronze/Silver/Gold/Platinum badges, points in the standings and the Wall of Fame. Every mark is saved with who marked it and when.</p></details>
-  <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o) => { const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
+  <div class="two"><div class="card"><h3>${ops.length - unmarked} of ${ops.length} marked</h3><ul class="list">${ops.map((o, i) => { const grp = `${o.zone} · ${o.shift}`; const head = i === 0 || grp !== `${ops[i - 1].zone} · ${ops[i - 1].shift}` ? `<li class="att-grp">${esc(grp)}</li>` : ""; const rec = attRec(o.id, M); const n = rec ? attStreak(o.id, M) : attStreak(o.id, shift(M, -1)); const dis = attSaverUsed(o.id, y, M); return head + `<li class="att-row"><div><strong>${esc(o.name)}</strong> ${attBadge(n)}<div class="small">${esc(o.zone)} · ${esc(o.shift)}${rec ? "" : " · not marked yet"}</div></div><div class="att-seg" role="group" aria-label="Attendance for ${esc(o.name)}">${btn(o, "clean", "Clean", rec)}${btn(o, "saver", "Saver", rec, dis && !(rec && rec.status === "saver"))}${btn(o, "missed", "Missed", rec)}</div></li>`; }).join("")}</ul></div>
   <div>${teams.length ? `<div class="card" style="margin-bottom:16px"><h3>Team streaks</h3><p class="small">Everyone on these teams is Clean this month.</p><ul class="list">${teams.map((t) => `<li><strong>${esc(t)}</strong></li>`).join("")}</ul></div>` : ""}${attRewardsCard()}</div></div></section>`;
 }
 /* ---------- direct messages ---------- */
@@ -953,7 +971,7 @@ function showSent(name) {
 function scenCard(s, isCur) {
 
   const rs = s.resp.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
-  const shown = MODE !== "main" ? rs : rs.filter((r) => r.shout);
+  const shown = MODE !== "main" ? rs.filter((r) => crewOk(op(r.op))) : rs.filter((r) => r.shout);
   return `<div class="card${isCur ? " win" : ""}" style="margin-bottom:16px"><div class="tag">${isCur ? "This week's question · " : ""}Week of ${esc(weekOf(relOf(s)))}</div><h3 style="margin-top:4px">${esc(s.title)}</h3><p>${esc(s.text)}</p>
     ${shown.length ? `${MODE !== "main" ? "" : '<div class="tag" style="margin-top:6px">Top answers</div>'}<ul class="list">${shown.map((r) => `<li><div><strong>${esc(opName(r.op))}</strong>${r.shout ? ' <span class="ok">· Shout-out</span>' : ""}<div style="white-space:pre-wrap">${esc(r.text)}</div>${r.diagram ? sceneView(r.diagram) : ""}<div class="small">${r.judge ? "Judged by " + esc(r.judge) : ""}</div>${MODE !== "main" ? scoreForm(r) : ""}
       <div class="row">${isAdmin() ? `<button data-act="shout" data-id="${esc(r.id)}" data-on="${r.shout ? 0 : 1}">${r.shout ? "Remove shout-out" : "Give shout-out"}</button>` : ""}${r.shout ? `<button class="ghost" data-act="copy" data-text="${esc(shoutScript("skill", opName(r.op), s.title))}">Copy shout-out</button>` : ""}${isAdmin() ? delBtn("resp|" + r.id, "Delete") : ""}</div></div><div class="score">${r.score ?? "–"}<span class="small">/10</span></div></li>`).join("")}</ul>` : (MODE !== "main" ? '<p class="small">No responses yet.</p>' : '<p class="small">Top answers will be shared here after judging.</p>')}
@@ -1003,7 +1021,7 @@ function viewStandings() {
   if (!supOk()) return viewLocked("standings");
   return `<section><h2>${esc(y)} standings</h2><p class="lead">Points: Operator of the Month ${P.oom}, Skill shout-out ${P.skill}, Most Improved win ${P.comeback}, each nomination received ${P.nom}.</p>
   ${rows.length ? `<div class="grid">${rows.map((r, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><strong style="font-size:18px">${i + 1}. ${esc(opName(r.id))}</strong><span class="score">${r.total}</span></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div><div class="small" style="margin-top:6px">${[...Object.keys(lab).filter((k) => r[k]).map((k) => `${lab[k]} ×${r[k]}`), ...(r.adjPts ? [`Adjustments ${r.adjPts > 0 ? "+" : ""}${r.adjPts}`] : [])].join(" · ")}</div></div>`).join("")}</div>` : '<p class="small">No points yet this year.</p>'}</section>
-  <section class="two"><div class="card"><h3>Roster (${S.ops.length})</h3>${S.ops.length ? `<ul class="list">${S.ops.slice().sort((a, b) => a.name.localeCompare(b.name)).map((o) => rosterLi("op", o)).join("")}</ul>` : '<p class="small">No operators yet. Add your first one below.</p>'}
+  <section class="two"><div class="card"><h3>Roster (${S.ops.filter(crewOk).length})</h3>${scopeNote()}${S.ops.length ? `<ul class="list">${S.ops.filter(crewOk).sort((a, b) => a.name.localeCompare(b.name)).map((o) => rosterLi("op", o)).join("")}</ul>` : '<p class="small">No operators yet. Add your first one below.</p>'}
   <form data-form="op" style="margin-top:14px"><div class="f2"><label>Name<input name="name" required></label><label>Zone<select name="zone">${S.settings.zones.map((z) => `<option>${esc(z)}</option>`).join("")}</select></label><label>Shift<select name="shift">${S.settings.shifts.map((z) => `<option>${esc(z)}</option>`).join("")}</select></label></div><button class="pri">Add operator</button></form></div>
   <div class="card"><h3>Settings</h3><form data-form="settings"><label>Zones (comma separated)<input name="zones" value="${esc(S.settings.zones.join(", "))}"></label><label>Shifts (comma separated)<input name="shifts" value="${esc(S.settings.shifts.join(", "))}"></label>
   <div class="f2">${Object.keys(lab).map((k) => `<label>${lab[k]} pts<input type="number" min="0" name="p_${k}" value="${P[k]}"></label>`).join("")}</div><label>Nominations close on day (of each month)<input type="number" min="1" max="31" name="deadline" value="${esc(S.settings.deadline)}"></label><button class="pri">Save settings</button></form>
@@ -1158,7 +1176,7 @@ root.addEventListener("click", (e) => {
   }
   if (a === "att-all") {
     if (!supOk()) return;
-    const todo = S.ops.filter((o) => !attRec(o.id, M));
+    const todo = S.ops.filter(scopeOk).filter((o) => !attRec(o.id, M));
     if (!todo.length) return;
     if (confirmKey !== "att-all") { confirmKey = "att-all"; b.textContent = `Tap again to mark ${todo.length} as Clean`; return; }
     return save(async () => {
@@ -1166,7 +1184,7 @@ root.addEventListener("click", (e) => {
     }, `Marked ${todo.length} as Clean`);
   }
   if (a === "att-kudo") {
-    if (!supOk()) return;
+    if (!isAdmin()) return;
     const clean = S.ops.filter((o) => { const r = attRec(o.id, M); return r && r.status === "clean"; });
     if (!clean.length) { setStatus("Mark at least one operator Clean first"); return; }
     const ups = clean.map((o) => ({ o, n: attStreak(o.id, M) })).filter((x) => [3, 6].includes(x.n) || (x.n >= 12 && x.n % 12 === 0));
