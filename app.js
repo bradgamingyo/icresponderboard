@@ -477,10 +477,12 @@ function viewMessages() {
   if (dmWith) {
     return `<section><div class="row" style="margin:0 0 12px"><button class="ghost" data-act="dm-back">← All messages</button></div><h2>${esc(keyName(dmWith))}</h2>
     <div class="card"><div class="msgs" id="dm-msgs">${dmThreadHtml()}</div>
+    <p class="small" style="margin:8px 0 0">Messages are for work communication and may be reviewed by management.</p>
     <form data-form="dm" class="chatform"><label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
   }
   const people = dmPeople();
   return `<section><h2>Messages</h2><p class="lead">Private messages between drivers, supervisors and the program lead. New messages show up on their own, and you get a heads-up anywhere on the board.</p>
+  <p class="note">Messages are for work communication and may be reviewed by management.</p>
   <div class="two"><div class="card"><h3>Conversations</h3><div id="dm-list">${dmListHtml()}</div></div>
   <div class="card"><h3>New message</h3><form data-form="dm-new"><label>To<select name="to" required><option value="">Choose a person</option>${people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.sub ? " (" + esc(p.sub) + ")" : ""}</option>`).join("")}</select></label><label>Message<textarea name="text" required rows="3"></textarea></label><button class="pri">Send</button></form></div></div></section>`;
 }
