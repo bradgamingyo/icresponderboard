@@ -1393,6 +1393,7 @@ const HOME_SPECIAL = {
 const SPECIAL_KEY = "imap-special-seen-";
 function specialHtml() {
   const sp = ME && HOME_SPECIAL[ME.email];
+  if (!S) return "";
   if (!sp) return "";
   try { if (localStorage.getItem(SPECIAL_KEY + ME.email) === "1") return ""; } catch (_) {}
   return `<article class="home-special" aria-labelledby="sp-h"><div class="home-tag sp-tag">A special note for you</div><h2 id="sp-h">${esc(sp.title)}</h2>${sp.body.map((t) => `<p>${esc(t)}</p>`).join("")}
@@ -1409,7 +1410,9 @@ function homeDue() {
 }
 function homeHtml() {
   const { msg, label } = homeWeek();
-  const o = myOp(), first = o ? (o.first || o.name.split(" ")[0]) : "";
+  const o = S ? myOp() : null;
+  let first = o ? (o.first || o.name.split(" ")[0]) : "";
+  try { if (first) localStorage.setItem("imap-first", first); else first = localStorage.getItem("imap-first") || ""; } catch (_) {}
   return `<div class="home">
   <header class="home-top"><img class="home-logo" src="/logo.png" alt="Incident Clear logo" width="96" height="62"><a class="pri home-enter" href="#month" data-act="home-enter">Open the IMAP Board <span aria-hidden="true">→</span></a></header>
   <main class="home-main">
@@ -1427,7 +1430,12 @@ function homeHtml() {
 }
 function render() {
   if (AUTH !== "ok") { root.innerHTML = viewAuth(); return; }
-  if (S && homeDue() && !notInvited() && !needsPw() && !askPush && !needsProfile() && !editingProfile) { root.innerHTML = homeHtml(); window.scrollTo(0, 0); return; }
+  if (homeDue()) {
+    let ready = false;
+    if (S) ready = !notInvited() && !needsPw() && !askPush && !needsProfile() && !editingProfile;
+    else { try { ready = !!localStorage.getItem("imap-first"); } catch (_) {} }
+    if (ready) { const was = root.querySelector(".home"); root.innerHTML = homeHtml(); if (!was) window.scrollTo(0, 0); return; }
+  }
   const t = tab();
   if (S && supOk() && (t === "chat" || !chatSeen())) markChatSeen();
   let body;
