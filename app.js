@@ -163,7 +163,7 @@ async function load() {
       noms: noms.map((r) => ({ id: r._id, kudo: r.kudoId || "", prog: r.program, month: r.month, op: r.operatorId, by: r.nominatedBy || "", reason: r.reason || "", crit: String(r.criteria || "").split(" | ").filter(Boolean) })),
       oom: oom.map((r) => ({ id: r._id, month: r.month, zone: r.zone, shift: r.shift, op: r.operatorId, announced: !!r.announced, by: r.announcedBy || "" })),
       chair: chair.map((r) => ({ id: r._id, month: r.month, op: r.operatorId, problem: r.problem || "", solution: r.solution || "", decision: r.decision || "Pending", explain: r.explanation || "" })),
-      scen: scen.map((r) => ({ id: r._id, month: r.month, title: r.title || "", text: r.situation || "", release: r.releaseAt || "", resp: [] })),
+      scen: scen.map((r) => ({ id: r._id, month: r.month, title: r.title || "", text: r.situation || "", scene: r.scene || "", release: r.releaseAt || "", resp: [] })),
       cb: cb.map((r) => ({ id: r._id, kudo: r.kudoId || "", month: r.month, op: r.operatorId, area: r.area || "", before: r.lastMonth || "", after: r.thisMonth || "", win: !!r.winner })),
       settings: st ? {
         id: st._id,
@@ -1160,18 +1160,39 @@ function nextMondayYmd(afterIso) {
   const t = new Date(Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day) + add));
   return t.getUTCFullYear() + "-" + String(t.getUTCMonth() + 1).padStart(2, "0") + "-" + String(t.getUTCDate()).padStart(2, "0");
 }
-let draft = [], selIdx = -1, drag = null, ansText = "", roadLanes = 3, roadRamp = false, roadCurve = false;
+let draft = [], selIdx = -1, drag = null, ansText = "", curScene = "basic";
 const ansOp = () => (myOp() ? myOp().id : "");
 const SCENE_TOOLS = [["truck", "IMAP truck"], ["cone", "Cone"], ["car", "Vehicle"], ["police", "Police"], ["fire", "Fire truck"], ["ems", "Ambulance"], ["flare", "Flare"], ["person", "Person"]];
+const carSvg = (c, extra) => `<rect x="-22" y="-11" width="44" height="22" rx="6" fill="${c}" stroke="#1b1c1d" stroke-width="1.5"/><rect x="4" y="-9" width="10" height="18" rx="2" fill="#2b3a4b"/><rect x="-16" y="-9" width="8" height="18" rx="2" fill="#2b3a4b"/>${extra || ""}`;
+const HAZ = '<circle cx="-21" cy="-10" r="3" fill="#ffb000"/><circle cx="-21" cy="10" r="3" fill="#ffb000"/><circle cx="21" cy="-10" r="3" fill="#ffb000"/><circle cx="21" cy="10" r="3" fill="#ffb000"/>';
+const BRAKE = '<rect x="-23" y="-9" width="3" height="5" fill="#ff2d2d"/><rect x="-23" y="4" width="3" height="5" fill="#ff2d2d"/>';
+const wreckSvg = (c) => `<path d="M-22 -11 H12 L21 -6 L16 1 L21 8 L12 11 H-22 Z" fill="${c}" stroke="#1b1c1d" stroke-width="1.5"/><rect x="-16" y="-9" width="8" height="18" rx="2" fill="#2b3a4b"/><rect x="0" y="-8" width="8" height="16" rx="2" fill="#2b3a4b"/><path d="M24 -9l6 -4M25 0h7M24 9l6 4" stroke="#ffd23f" stroke-width="2.5" stroke-linecap="round"/>`;
 const SHAPES = {
   truck: '<rect x="-30" y="-13" width="60" height="26" rx="4" fill="#f4c430" stroke="#1b1c1d" stroke-width="1.5"/><rect x="12" y="-11" width="16" height="22" rx="3" fill="#2b4a6b"/><rect x="-30" y="-13" width="8" height="26" fill="#ec2027"/><text x="-6" y="4" font-size="9" font-weight="800" text-anchor="middle" fill="#1b1c1d" font-family="Overpass,sans-serif">IMAP</text>',
-  car: '<rect x="-22" y="-11" width="44" height="22" rx="6" fill="#8a96a3" stroke="#1b1c1d" stroke-width="1.5"/><rect x="4" y="-9" width="10" height="18" rx="2" fill="#2b3a4b"/><rect x="-16" y="-9" width="8" height="18" rx="2" fill="#2b3a4b"/>',
+  car: carSvg("#8a96a3"),
   police: '<rect x="-23" y="-11" width="46" height="22" rx="6" fill="#16181b" stroke="#000" stroke-width="1.5"/><rect x="-9" y="-11" width="16" height="22" fill="#fff"/><rect x="-4" y="-10" width="6" height="10" fill="#e11d2a"/><rect x="-4" y="0" width="6" height="10" fill="#1d4ed8"/><rect x="9" y="-9" width="9" height="18" rx="2" fill="#2b3a4b"/>',
   fire: '<rect x="-38" y="-13" width="76" height="26" rx="3" fill="#c81e1e" stroke="#1b1c1d" stroke-width="1.5"/><rect x="20" y="-11" width="15" height="22" rx="2" fill="#2b3a4b"/><rect x="-32" y="-4" width="48" height="8" fill="#d9d9d9"/><path d="M-30 -4v8M-22 -4v8M-14 -4v8M-6 -4v8M2 -4v8M10 -4v8" stroke="#8a8f96" stroke-width="1.5"/><rect x="15" y="-12" width="3" height="24" fill="#fff"/>',
   ems: '<rect x="-29" y="-12" width="58" height="24" rx="4" fill="#fff" stroke="#1b1c1d" stroke-width="1.5"/><rect x="-29" y="-2" width="58" height="4" fill="#ec2027"/><rect x="15" y="-10" width="11" height="20" rx="2" fill="#2b3a4b"/><path d="M-11 -8h4v-3h4v3h4v4h-4v3h-4v-3h-4z" fill="#ec2027"/>',
   cone: '<polygon points="0,-9 7,7 -7,7" fill="#ff7a1a" stroke="#1b1c1d" stroke-width="1"/><rect x="-4" y="-1" width="8" height="3" fill="#fff"/>',
   flare: '<circle r="9" fill="#ff3b30" opacity=".3"/><circle r="4" fill="#ff3b30"/>',
   person: '<circle cx="0" cy="-6" r="4" fill="#1b1c1d"/><rect x="-4" y="-1" width="8" height="11" rx="3" fill="#d7ff3a" stroke="#1b1c1d" stroke-width="1"/>'
+};
+// Incident pieces that are drawn into each question's scene (not draggable).
+const PROPS = {
+  semi: '<rect x="-72" y="-14" width="100" height="28" rx="2" fill="#e9ecef" stroke="#1b1c1d" stroke-width="1.5"/><path d="M-62 -14v28M-42 -14v28M-22 -14v28M-2 -14v28M18 -14v28" stroke="#c9ced4"/><rect x="31" y="-12" width="28" height="24" rx="4" fill="#1d4ed8" stroke="#1b1c1d" stroke-width="1.5"/><rect x="49" y="-10" width="8" height="20" rx="2" fill="#2b3a4b"/><circle cx="-71" cy="-12" r="3.5" fill="#ffb000"/><circle cx="-71" cy="12" r="3.5" fill="#ffb000"/><circle cx="58" cy="-11" r="3" fill="#ffb000"/><circle cx="58" cy="11" r="3" fill="#ffb000"/>',
+  wreckR: wreckSvg("#c2412d"), wreckB: wreckSvg("#3466a5"), wreckW: wreckSvg("#d8dde3"),
+  dcar: carSvg("#9aa3ad", HAZ), dcarB: carSvg("#5b7da8", HAZ),
+  qcar: carSvg("#8a96a3", BRAKE), qcarR: carSvg("#b54a3a", BRAKE), qcarB: carSvg("#4f6f99", BRAKE), qcarW: carSvg("#e5e7ea", BRAKE),
+  carfire: '<circle cx="6" cy="-34" r="15" fill="#3d3f42" opacity=".35"/><circle cx="22" cy="-54" r="20" fill="#3d3f42" opacity=".25"/><circle cx="40" cy="-76" r="24" fill="#3d3f42" opacity=".16"/>' + carSvg("#4a3f3a") + '<path d="M-10 6 q2 -24 10 -14 q2 -18 10 -4 q4 -16 10 0 q8 -8 6 10 z" fill="#ff7a1a"/><path d="M-4 6 q2 -14 7 -8 q2 -10 7 -1 q4 -8 6 3 z" fill="#ffd23f"/>',
+  mattress: '<rect x="-22" y="-13" width="44" height="26" rx="5" fill="#f4f1ea" stroke="#8a8f96" stroke-width="1.5"/><path d="M-13 -13v26M-2 -13v26M9 -13v26" stroke="#cfc8b8" stroke-width="1.5"/>',
+  ladder: '<g stroke="#c4cad1" stroke-width="3.5" stroke-linecap="round"><line x1="-32" y1="-6" x2="32" y2="-6"/><line x1="-32" y1="6" x2="32" y2="6"/></g><g stroke="#c4cad1" stroke-width="2.5"><path d="M-26 -6v12M-16 -6v12M-6 -6v12M4 -6v12M14 -6v12M24 -6v12"/></g>',
+  ice: '<ellipse rx="52" ry="15" fill="#d6f1ff" opacity=".6"/><ellipse cx="-10" cy="-3" rx="26" ry="6" fill="#fff" opacity=".35"/>',
+  barrel: '<circle r="7.5" fill="#ff7a1a" stroke="#1b1c1d" stroke-width="1"/><circle r="4.5" fill="none" stroke="#fff" stroke-width="2"/>',
+  boxtruck: '<rect x="-42" y="-15" width="60" height="30" rx="2" fill="#f5f5f5" stroke="#1b1c1d" stroke-width="1.5"/><rect x="19" y="-12" width="22" height="24" rx="3" fill="#e2e6ea" stroke="#1b1c1d" stroke-width="1.5"/><rect x="30" y="-10" width="8" height="20" rx="2" fill="#2b3a4b"/><path d="M-42 -15l-12 -9M-42 15l-12 9" stroke="#1b1c1d" stroke-width="2"/>' + '<circle cx="-40" cy="-13" r="3" fill="#ffb000"/><circle cx="-40" cy="13" r="3" fill="#ffb000"/>',
+  box: '<rect x="-8" y="-8" width="16" height="16" rx="1" fill="#b07b45" stroke="#5b3a1c" stroke-width="1.2"/><path d="M-8 0h16M0 -8v16" stroke="#e8d3a8" stroke-width="2"/>',
+  overturn: '<rect x="-25" y="-12" width="50" height="24" rx="5" fill="#2f3237" stroke="#1b1c1d" stroke-width="1.5"/><path d="M-14 -8v16M14 -8v16M-14 0h28" stroke="#6b7078" stroke-width="2.5"/><rect x="-20" y="-16" width="11" height="6" rx="2" fill="#0d0d0d"/><rect x="9" y="-16" width="11" height="6" rx="2" fill="#0d0d0d"/><rect x="-20" y="10" width="11" height="6" rx="2" fill="#0d0d0d"/><rect x="9" y="10" width="11" height="6" rx="2" fill="#0d0d0d"/>',
+  spill: '<path d="M-46 -6 C-36 -26 8 -26 26 -12 C50 -8 62 16 34 24 C12 32 -22 30 -40 18 C-54 10 -56 2 -46 -6Z" fill="#7b4fb5" opacity=".38"/><path d="M-20 -6 C-8 -14 12 -12 20 -2 C10 6 -10 8 -20 -6Z" fill="#3fc1c9" opacity=".3"/>',
+  ped: '<path d="M-3 6l-4 8M3 6l4 8" stroke="#1b1c1d" stroke-width="2.5" stroke-linecap="round"/><circle cx="0" cy="-8" r="4.5" fill="#6b4a2b"/><rect x="-5" y="-3" width="10" height="11" rx="3" fill="#2563eb" stroke="#1b1c1d" stroke-width="1"/><path d="M-5 0l-5 5M5 0l5 -4" stroke="#1b1c1d" stroke-width="2" stroke-linecap="round"/>'
 };
 const BIG = { truck: 36, car: 30, police: 30, fire: 44, ems: 36 };
 function laneNames(n) {
@@ -1203,52 +1224,85 @@ function curveSvg(lanes, ramp) {
   if (ramp) s += `<text x="428" y="352" text-anchor="end" font-weight="700">Exit ramp</text>`;
   return s + "</g>";
 }
-function roadSvg(lanes, ramp, curve) {
+function roadSvg(lanes, ramp, curve, o) {
   if (curve) return curveSvg(lanes, ramp);
-  const n = Math.max(1, Math.min(5, Number(lanes) || 3)), sh = 24, lh = 46;
+  o = o || {};
+  const n = Math.max(1, Math.min(5, Number(lanes) || 3)), sh = o.sh ?? 24, lh = 46;
   const total = sh * 2 + lh * n;
   const top = Math.max(14, Math.round((360 - total) / 2) - (ramp ? 34 : 0));
   const eTop = top + sh, eBot = eTop + lh * n, bot = top + total;
   const rp = `M 240 ${bot - 12} C 370 ${bot - 12}, 470 ${bot + 24}, 620 376`;
-  let s = '<rect x="0" y="0" width="600" height="360" fill="#7fa865"/>';
+  let s = `<rect x="0" y="0" width="600" height="360" fill="${o.bridge ? "#3c78a0" : "#7fa865"}"/>`;
+  if (o.bridge) s += '<path d="M0 40 q40 -8 80 0 t80 0 t80 0 t80 0 t80 0 t80 0 t80 0 t80 0M0 320 q40 -8 80 0 t80 0 t80 0 t80 0 t80 0 t80 0 t80 0 t80 0" stroke="#fff" stroke-opacity=".18" stroke-width="2" fill="none"/>';
   if (ramp) s += `<path d="${rp}" stroke="#fff" stroke-width="50" fill="none"/><path d="${rp}" stroke="#4a4f55" stroke-width="44" fill="none"/>`;
-  s += `<rect x="0" y="${top}" width="600" height="${total}" fill="#4a4f55"/><rect x="0" y="${top}" width="600" height="${sh}" fill="#5c6168"/><rect x="0" y="${eBot}" width="${ramp ? 290 : 600}" height="${sh}" fill="#5c6168"/>`;
+  s += `<rect x="0" y="${top}" width="600" height="${total}" fill="#4a4f55"/>`;
+  if (sh) s += `<rect x="0" y="${top}" width="600" height="${sh}" fill="#5c6168"/><rect x="0" y="${eBot}" width="${ramp ? 290 : 600}" height="${sh}" fill="#5c6168"/>`;
+  if (o.bridge) s += `<rect x="0" y="${top - 9}" width="600" height="9" fill="#c9ccd0" stroke="#7d828a"/><rect x="0" y="${bot}" width="600" height="9" fill="#c9ccd0" stroke="#7d828a"/>`;
   s += `<line x1="0" y1="${eTop}" x2="600" y2="${eTop}" stroke="#f2c230" stroke-width="3"/><line x1="0" y1="${eBot}" x2="${ramp ? 320 : 600}" y2="${eBot}" stroke="#fff" stroke-width="3"/>`;
   for (let i = 1; i < n; i++) s += `<line x1="0" y1="${eTop + lh * i}" x2="600" y2="${eTop + lh * i}" stroke="#fff" stroke-width="2" stroke-dasharray="22 18"/>`;
-  s += `<g font-family="Overpass,sans-serif" font-size="12" fill="#fff"><text x="10" y="${top + 16}">Traffic flow →</text><text x="590" y="${top + 16}" text-anchor="end" opacity=".8">Left shoulder</text><text x="10" y="${eBot + 16}" opacity=".8">Right shoulder</text>`;
+  const ty = sh >= 18 ? top + 16 : top - 14;
+  s += `<g font-family="Overpass,sans-serif" font-size="12" fill="#fff"><text x="10" y="${ty}">Traffic flow →</text>${sh >= 18 ? `<text x="590" y="${top + 16}" text-anchor="end" opacity=".8">Left shoulder</text><text x="10" y="${eBot + 16}" opacity=".8">Right shoulder</text>` : `<text x="590" y="${ty}" text-anchor="end" opacity=".9">No shoulder</text>`}`;
   laneNames(n).forEach((nm, i) => { s += `<text x="10" y="${eTop + lh * i + lh / 2 + 4}" opacity=".55">${nm}</text>`; });
   if (ramp) s += `<text x="595" y="${Math.min(352, bot + 30)}" text-anchor="end" font-weight="700">Exit ramp</text>`;
   return s + "</g>";
+}
+const tagSvg = (x, y, t, a) => { const w = Math.round(t.length * 6.3 + 14), x0 = a === "end" ? x - w : a === "middle" ? x - w / 2 : x; return `<g><rect x="${x0}" y="${y - 13}" width="${w}" height="19" rx="5" fill="#111" fill-opacity=".72"/><text x="${x0 + 7}" y="${y + 1}" font-family="Overpass,sans-serif" font-size="11.5" font-weight="700" fill="#fff">${esc(t)}</text></g>`; };
+const RAIN = '<g stroke="#dbe8f5" stroke-opacity=".35" stroke-width="1.5">' + Array.from({ length: 70 }, (_, i) => { const x = (i * 97) % 620, y = (i * 53) % 370; return `<line x1="${x}" y1="${y}" x2="${x - 7}" y2="${y + 16}"/>`; }).join("") + "</g>";
+// Each Skill Challenge question gets a fixed scene. Operators draw on top of it.
+// p: [prop, x, y, rotation]; t: [x, y, label, anchor]
+const SCENES = {
+  basic: { road: { lanes: 3 }, p: [], t: [] },
+  semiCurve: { road: { lanes: 3, curve: true }, p: [["semi", 462, 226, 15.5]], t: [[478, 286, "Disabled tractor-trailer", "middle"], [150, 120, "Curve: drivers can't see it until late", "start"]] },
+  rainCrash: { road: { lanes: 3 }, p: [["wreckR", 395, 136, -18], ["wreckB", 446, 126, 22], ["wreckW", 502, 140, -8]], t: [[450, 70, "3-car crash · left lane", "middle"], [590, 330, "Rush hour · rain", "end"]], fx: RAIN },
+  gore: { road: { lanes: 3, ramp: true }, p: [["dcar", 400, 236, 14]], t: [[400, 290, "Disabled car in the gore", "middle"]], fx: '<path d="M300 216 L560 216 L560 262 Z" fill="#4a4f55"/><g stroke="#fff" stroke-width="3" opacity=".85"><line x1="330" y1="218" x2="350" y2="232"/><line x1="380" y1="218" x2="404" y2="240"/><line x1="430" y1="218" x2="458" y2="246"/><line x1="480" y1="218" x2="510" y2="252"/></g><line x1="300" y1="215" x2="600" y2="215" stroke="#fff" stroke-width="3"/>' },
+  debris: { road: { lanes: 3 }, p: [["mattress", 380, 178, 12], ["ladder", 455, 186, -24]], t: [[418, 150, "Mattress and ladder · center lane", "middle"]] },
+  carFire: { road: { lanes: 3 }, p: [["carfire", 410, 261, 0]], t: [[410, 304, "Vehicle fire · right shoulder", "middle"]] },
+  iceBridge: { road: { lanes: 3, bridge: true }, p: [["ice", 300, 160, 0], ["ice", 450, 214, 0], ["wreckW", 330, 150, 140], ["wreckR", 430, 200, -60], ["wreckB", 520, 240, 35]], t: [[300, 312, "Black ice on the bridge · spin-outs", "middle"], [80, 70, "Bridge", "start"]] },
+  workZone: { road: { lanes: 3 }, p: [...[[120, 248], [150, 240], [180, 232], [210, 224], [240, 216], [270, 210]].map(([x, y]) => ["barrel", x, y, 0]), ...[300, 340, 380, 420, 460, 500, 540, 580].map((x) => ["barrel", x, 205, 0]), ["wreckR", 380, 178, 25], ["wreckB", 425, 198, -15]], t: [[430, 248, "Right lane closed · work zone", "middle"], [400, 145, "Crash in the zone", "middle"]] },
+  ped: { road: { lanes: 3 }, p: [["ped", 412, 232, 0]], t: [[412, 290, "Pedestrian walking in the right lane", "middle"]] },
+  lostLoad: { road: { lanes: 3 }, p: [["boxtruck", 520, 262, 0], ...[[330, 214], [356, 196], [372, 226], [398, 176], [412, 210], [438, 188], [452, 230], [468, 168]].map(([x, y], i) => ["box", x, y, i * 23])], t: [[400, 140, "Load spilled across center and right lanes", "middle"], [520, 304, "Box truck", "middle"]] },
+  hillQueue: { road: { lanes: 3 }, p: [...[[400, 134], [460, 134], [520, 134], [580, 134], [410, 180, "R"], [470, 180, "B"], [530, 180], [590, 180, "W"], [420, 226, "B"], [480, 226], [540, 226, "R"]].map(([x, y, c]) => ["qcar" + (c || ""), x, y, 0])], t: [[230, 70, "Hill crest: drivers can't see the stopped traffic", "middle"], [490, 300, "Queue backing up", "middle"]], fx: '<rect x="330" y="87" width="270" height="186" fill="#000" opacity=".16"/><line x1="330" y1="80" x2="330" y2="280" stroke="#fff" stroke-width="2" stroke-dasharray="6 5" opacity=".8"/><text x="336" y="296" font-family="Overpass,sans-serif" font-size="12" fill="#fff">▲ crest</text>' },
+  overturn: { road: { lanes: 3 }, p: [["spill", 418, 200, 0], ["overturn", 400, 180, 30]], t: [[410, 140, "Overturned vehicle · leaking fuel", "middle"]] },
+  noShoulder: { road: { lanes: 2, bridge: true, sh: 8 }, p: [["dcarB", 410, 203, 0]], t: [[410, 270, "Stalled car · right lane · no shoulder", "middle"], [80, 96, "Bridge", "start"]] }
+};
+const SCENE_OPTS = [["semiCurve", "Disabled tractor-trailer past a curve"], ["rainCrash", "Multi-car crash, left lane, rain"], ["gore", "Disabled car in the gore at an exit"], ["debris", "Debris in the center lane"], ["carFire", "Vehicle fire on the shoulder"], ["iceBridge", "Ice on a bridge, spin-outs"], ["workZone", "Crash in a work zone"], ["ped", "Pedestrian on the interstate"], ["lostLoad", "Truck lost its load"], ["hillQueue", "Queue over a hill crest"], ["overturn", "Overturned vehicle, fuel leak"], ["noShoulder", "Stalled car on a bridge, no shoulder"], ["basic", "Plain 3-lane road"]];
+function sceneKeyOf(s) {
+  if (s && s.scene && SCENES[s.scene]) return s.scene;
+  const t = low((s && s.title) || "");
+  const rules = [[/tractor|past a curve/, "semiCurve"], [/no shoulder|stalled/, "noShoulder"], [/\bice\b|spin-?out/, "iceBridge"], [/gore|exit ramp/, "gore"], [/debris|mattress|ladder/, "debris"], [/fire/, "carFire"], [/work zone|construction/, "workZone"], [/pedestrian|walking/, "ped"], [/lost (its|a|the) load|spilled load|box truck/, "lostLoad"], [/hill|crest|queue/, "hillQueue"], [/overturn|rollover|fuel/, "overturn"], [/car crash|multi-car|pile-?up|rain/, "rainCrash"]];
+  const hit = rules.find(([re]) => re.test(t));
+  return hit ? hit[1] : "basic";
+}
+function sceneBase(key) {
+  const sc = SCENES[key] || SCENES.basic, r = sc.road;
+  return roadSvg(r.lanes, r.ramp, r.curve, r) + (sc.fx || "") + `<g pointer-events="none">${sc.p.map(([k, x, y, rot]) => `<g transform="translate(${x} ${y}) rotate(${rot || 0})">${PROPS[k] || ""}</g>`).join("")}${sc.t.map(([x, y, t, a]) => tagSvg(x, y, t, a)).join("")}</g>`;
 }
 function cleanScene(v) {
   let a = null;
   try { a = typeof v === "string" ? JSON.parse(v || "[]") : v; } catch (e) { a = []; }
   const obj = Array.isArray(a) ? { lanes: 3, ramp: false, items: a } : (a || {});
   const items = (Array.isArray(obj.items) ? obj.items : []).filter((i) => i && SHAPES[i.t]).slice(0, 80).map((i) => ({ t: i.t, x: Math.max(0, Math.min(600, Number(i.x) || 0)), y: Math.max(0, Math.min(360, Number(i.y) || 0)), r: (Number(i.r) || 0) % 360 }));
-  return { lanes: Math.max(1, Math.min(5, Number(obj.lanes) || 3)), ramp: !!obj.ramp, curve: !!obj.curve, items };
+  return { scene: SCENES[obj.scene] ? obj.scene : "", lanes: Math.max(1, Math.min(5, Number(obj.lanes) || 3)), ramp: !!obj.ramp, curve: !!obj.curve, items };
 }
-function sceneInner(items, editable, lanes, ramp, curve) {
-  return roadSvg(lanes, ramp, curve) + items.map((i, n) => `<g data-idx="${n}" transform="translate(${i.x} ${i.y}) rotate(${i.r})"${editable ? ' style="cursor:grab"' : ""}>${editable && n === selIdx ? `<circle r="${BIG[i.t] || 15}" fill="rgba(255,255,255,.15)" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/>` : ""}${SHAPES[i.t]}</g>`).join("");
+function sceneInner(items, editable, sc) {
+  const base = sc.scene ? sceneBase(sc.scene) : roadSvg(sc.lanes, sc.ramp, sc.curve);
+  return base + items.map((i, n) => `<g data-idx="${n}" transform="translate(${i.x} ${i.y}) rotate(${i.r})"${editable ? ' style="cursor:grab"' : ""}>${editable && n === selIdx ? `<circle r="${BIG[i.t] || 15}" fill="rgba(255,255,255,.15)" stroke="#fff" stroke-width="2" stroke-dasharray="4 3"/>` : ""}${SHAPES[i.t]}</g>`).join("");
 }
-const sceneView = (json) => { const sc = cleanScene(json); return sc.items.length ? `<svg class="scene scene-sm" viewBox="0 0 600 360" role="img" aria-label="Scene diagram">${sceneInner(sc.items, false, sc.lanes, sc.ramp, sc.curve)}</svg>` : ""; };
-function roadControls() {
-  return `<span class="small" style="font-weight:600">Road:</span>${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-scene="lanes" data-n="${n}" aria-pressed="${n === roadLanes}" class="${n === roadLanes ? "on" : ""}">${n} lane${n > 1 ? "s" : ""}</button>`).join("")}<button type="button" data-scene="ramp" aria-pressed="${roadRamp}" class="${roadRamp ? "on" : ""}">${roadRamp ? "✓ Exit ramp" : "+ Exit ramp"}</button><button type="button" data-scene="curve" aria-pressed="${roadCurve}" class="${roadCurve ? "on" : ""}">${roadCurve ? "✓ Curve" : "+ Curve"}</button>`;
-}
+const sceneView = (json) => { const sc = cleanScene(json); return sc.items.length ? `<svg class="scene scene-sm" viewBox="0 0 600 360" role="img" aria-label="Scene diagram">${sceneInner(sc.items, false, sc)}</svg>` : ""; };
+const sceneQuestion = (s) => `<svg class="scene scene-q" viewBox="0 0 600 360" role="img" aria-label="Drawing of the situation: ${esc(s.title)}">${sceneBase(sceneKeyOf(s))}</svg>`;
 function sceneEditor() {
-  return `<div class="scene-tools" id="scene-road">${roadControls()}</div>
-  <div class="scene-tools">${SCENE_TOOLS.map(([k, l]) => `<button type="button" data-scene="add" data-kind="${k}">+ ${l}</button>`).join("")}</div>
-  <svg id="scene-svg" class="scene" viewBox="0 0 600 360" role="img" aria-label="Scene diagram you can edit">${sceneInner(draft, true, roadLanes, roadRamp, roadCurve)}</svg>
+  return `<div class="scene-tools">${SCENE_TOOLS.map(([k, l]) => `<button type="button" data-scene="add" data-kind="${k}">+ ${l}</button>`).join("")}</div>
+  <svg id="scene-svg" class="scene" viewBox="0 0 600 360" role="img" aria-label="Scene diagram you can edit">${sceneInner(draft, true, { scene: curScene })}</svg>
   <div class="scene-tools"><button type="button" data-scene="rotate">Rotate</button><button type="button" data-scene="delete">Remove</button><button type="button" data-scene="clear">Clear all</button></div>
-  <p class="small" style="margin:6px 0 0">Pick the road, tap a button to add something, drag to move it, and tap an item to select it before Rotate or Remove.</p>`;
+  <p class="small" style="margin:6px 0 0">The scene is already set up for this question. Tap a button to add your truck, cones and more, drag to move them, and tap an item to select it before Rotate or Remove.</p>`;
 }
 function drawScene() {
   const svg = document.getElementById("scene-svg");
-  if (svg) svg.innerHTML = sceneInner(draft, true, roadLanes, roadRamp, roadCurve);
-  const rc = document.getElementById("scene-road");
-  if (rc) rc.innerHTML = roadControls();
+  if (svg) svg.innerHTML = sceneInner(draft, true, { scene: curScene });
 }
 function svgPt(svg, e) { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); }
 function answerForm(s) {
+  curScene = sceneKeyOf(s);
   if (!S.ops.length) return '<p class="note" style="margin-top:14px">The answer form will show up here once supervisors add the crew to the roster.</p>';
   const me = ansOp();
   return `<div class="answer"><h3 style="margin-top:14px">Your answer</h3><form data-form="answer" data-s="${esc(s.id)}">${myOp() ? `<input type="hidden" name="op" value="${esc(myOp().id)}"><p class="small signed-as">Answering as <strong>${esc(myOp().name)}</strong></p>` : '<p class="note">Only operators on the roster can answer the Skill Challenge.</p>'}
@@ -1282,7 +1336,7 @@ function scenCard(s, isCur) {
 
   const rs = s.resp.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
   const shown = MODE !== "main" ? rs.filter((r) => crewOk(op(r.op))) : rs.filter((r) => r.shout);
-  return `<div class="card${isCur ? " win" : ""}" style="margin-bottom:16px"><div class="tag">${isCur ? "This week's question · " : ""}Week of ${esc(weekOf(relOf(s)))}</div><h3 style="margin-top:4px">${esc(s.title)}</h3><p>${esc(s.text)}</p>
+  return `<div class="card${isCur ? " win" : ""}" style="margin-bottom:16px"><div class="tag">${isCur ? "This week's question · " : ""}Week of ${esc(weekOf(relOf(s)))}</div><h3 style="margin-top:4px">${esc(s.title)}</h3><p>${esc(s.text)}</p>${sceneQuestion(s)}
     ${shown.length ? `${MODE !== "main" ? "" : '<div class="tag" style="margin-top:6px">Top answers</div>'}<ul class="list">${shown.map((r) => `<li><div><strong>${esc(opName(r.op))}</strong>${r.shout ? ' <span class="ok">· Shout-out</span>' : ""}<div style="white-space:pre-wrap">${esc(r.text)}</div>${r.diagram ? sceneView(r.diagram) : ""}<div class="small">${r.judge ? "Judged by " + esc(r.judge) : ""}</div>${MODE !== "main" ? scoreForm(r) : ""}
       <div class="row">${isAdmin() ? `<button data-act="shout" data-id="${esc(r.id)}" data-on="${r.shout ? 0 : 1}">${r.shout ? "Remove shout-out" : "Give shout-out"}</button>` : ""}${r.shout ? `<button class="ghost" data-act="copy" data-text="${esc(shoutScript("skill", opName(r.op), s.title))}">Copy shout-out</button>` : ""}${isAdmin() ? delBtn("resp|" + r.id, "Delete") : ""}</div></div><div class="score">${r.score ?? "–"}<span class="small">/10</span></div></li>`).join("")}</ul>` : (MODE !== "main" ? '<p class="small">No responses yet.</p>' : '<p class="small">Top answers will be shared here after judging.</p>')}
     ${isCur && MODE === "main" ? answerForm(s) : ""}
@@ -1297,8 +1351,8 @@ function viewSkills() {
   const lastIso = all.length ? relOf(all[0]) : null;
   const defDate = nextMondayYmd(lastIso && new Date(lastIso).getTime() > now ? lastIso : null);
   const side = isAdmin()
-    ? `<div class="card"><h3>Upcoming questions (${upcoming.length})</h3><p class="small">Only you can see these. Each one goes live on its Monday at 5:30 AM.</p>${upcoming.length ? `<ul class="list">${upcoming.map((s) => `<li><div><strong>${esc(s.title)}</strong><div class="small">${esc(fmtRel(relOf(s)))}</div></div>${delBtn("scen|" + s.id, "Delete")}</li>`).join("")}</ul>` : '<p class="small">The queue is empty. Schedule the next one below.</p>'}
-      <form data-form="scen" style="margin-top:18px"><h3>Schedule a question</h3><label>Title<input name="title" required placeholder="e.g. Overturned car, left lane, nighttime rain"></label><label>The situation<textarea name="text" required placeholder="Time of day, traffic, road layout, hazards, who's on scene"></textarea></label><label>Release Monday (goes live at 5:30 AM)<input name="release" type="date" required value="${esc(defDate)}"></label><button class="pri">Schedule question</button></form></div>`
+    ? `<div class="card"><h3>Upcoming questions (${upcoming.length})</h3><p class="small">Only you can see these. Each one goes live on its Monday at 5:30 AM.</p>${upcoming.length ? `<ul class="list">${upcoming.map((s) => `<li><div><strong>${esc(s.title)}</strong><div class="small">${esc(fmtRel(relOf(s)))}</div>${sceneQuestion(s).replace("scene scene-q", "scene scene-thumb")}</div>${delBtn("scen|" + s.id, "Delete")}</li>`).join("")}</ul>` : '<p class="small">The queue is empty. Schedule the next one below.</p>'}
+      <form data-form="scen" style="margin-top:18px"><h3>Schedule a question</h3><label>Title<input name="title" required placeholder="e.g. Overturned car, left lane, nighttime rain"></label><label>The situation<textarea name="text" required placeholder="Time of day, traffic, road layout, hazards, who's on scene"></textarea></label><label>Scene drawing<select name="scene"><option value="">Pick automatically from the title</option>${SCENE_OPTS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label><label>Release Monday (goes live at 5:30 AM)<input name="release" type="date" required value="${esc(defDate)}"></label><button class="pri">Schedule question</button></form></div>`
     : MODE === "sup" ? `<div class="card"><h3>Judging tips</h3><p class="small">Score on safe truck positioning, cone setup and taper, protecting the scene and the people in it, and traffic control. Shout-outs are picked by the program lead.</p></div>` : `<div class="card"><h3>How it works</h3><p class="small">Every Monday at 5:30 AM a new roadway scenario goes up here. Answer it right on this page: say how you'd position your truck, set cones, protect the scene and manage traffic, and draw the scene if you'd like. Judges score the responses, and the best ones get a shout-out so everyone can learn from them.</p>${next ? `<p class="small"><strong>Next question:</strong> ${esc(fmtRel(relOf(next)))}</p>` : ""}</div>`;
   return `<section>${MODE === "admin" ? '<h2>Skill shout-outs</h2><p class="lead">Give the best answers a shout-out. Those show on the main board for everyone to learn from.</p>' : MODE === "sup" ? '<h2>Skill judging</h2><p class="lead">Operators\' answers show up here as they come in. Score each one from 1 to 10. Only shout-out answers show on the main board.</p>' : '<h2>Roadway Skill Challenge</h2><p class="lead">A new question every Monday at 5:30 AM.</p>'}
   <div class="two"><div>${cur ? scenCard(cur, true) : `<div class="card"><p>${next ? "The first question goes live " + esc(fmtRel(relOf(next))) + "." : "No question has been posted yet."}</p></div>`}
@@ -1807,8 +1861,8 @@ root.addEventListener("submit", (e) => {
     const [yy, mm, dd] = ymd.split("-").map(Number);
     if (new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay() !== 1) { setStatus("Pick a Monday"); return; }
     const release = etMonday530(ymd);
-    const row = { month: ymd.slice(0, 7), title: g("title"), situation: g("text"), releaseAt: release };
-    return save(async () => { const it = await insertItem(C.scen, row); S.scen.push({ id: it._id, month: row.month, title: row.title, text: row.situation, release, resp: [] }); }, "Question scheduled");
+    const row = { month: ymd.slice(0, 7), title: g("title"), situation: g("text"), releaseAt: release, scene: SCENES[g("scene")] ? g("scene") : "" };
+    return save(async () => { const it = await insertItem(C.scen, row); S.scen.push({ id: it._id, month: row.month, title: row.title, text: row.situation, scene: row.scene, release, resp: [] }); }, "Question scheduled");
   }  if (kind === "answer") {
     const s = S.scen.find((x) => x.id === f.dataset.s);
     if (!s) return;
@@ -1816,9 +1870,9 @@ root.addEventListener("submit", (e) => {
     if (!opId || !text) return;
     if (s.resp.some((r) => r.op === opId)) { setStatus("You've already answered this week's question"); return; }
     try { localStorage.setItem("imap-op", opId); } catch (_) {}
-    const row = { scenarioId: s.id, operatorId: opId, response: text, shoutOut: false, judgedBy: "", diagram: draft.length ? JSON.stringify({ lanes: roadLanes, ramp: roadRamp, curve: roadCurve, items: draft }) : "", submittedAt: new Date().toISOString() };
+    const row = { scenarioId: s.id, operatorId: opId, response: text, shoutOut: false, judgedBy: "", diagram: draft.length ? JSON.stringify({ scene: sceneKeyOf(s), items: draft }) : "", submittedAt: new Date().toISOString() };
     let sent = false;
-    return save(async () => { const it = await insertItem(C.resp, row); sent = true; s.resp.push({ id: it._id, op: opId, text, score: null, shout: false, judge: "", diagram: row.diagram, at: row.submittedAt }); draft = []; selIdx = -1; ansText = ""; roadLanes = 3; roadRamp = false; roadCurve = false; }, "Answer sent. Good luck!").then(() => { if (sent) showSent(opName(opId)); });
+    return save(async () => { const it = await insertItem(C.resp, row); sent = true; s.resp.push({ id: it._id, op: opId, text, score: null, shout: false, judge: "", diagram: row.diagram, at: row.submittedAt }); draft = []; selIdx = -1; ansText = ""; }, "Answer sent. Good luck!").then(() => { if (sent) showSent(opName(opId)); });
   }
   if (kind === "score") {
     if (!supOk()) return;
@@ -1981,9 +2035,6 @@ root.addEventListener("click", (e) => {
   else if (a === "rotate" && selIdx >= 0) draft[selIdx].r = (draft[selIdx].r + 45) % 360;
   else if (a === "delete" && selIdx >= 0) { draft.splice(selIdx, 1); selIdx = -1; }
   else if (a === "clear") { draft = []; selIdx = -1; }
-  else if (a === "lanes") { roadLanes = Math.max(1, Math.min(5, Number(b.dataset.n) || 3)); }
-  else if (a === "ramp") { roadRamp = !roadRamp; }
-  else if (a === "curve") { roadCurve = !roadCurve; }
   drawScene();
 });
 root.addEventListener("pointerdown", (e) => {

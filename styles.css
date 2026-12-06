@@ -98,6 +98,8 @@ table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;p
 .cert-month{text-align:left}
 .scene{display:block;width:100%;height:auto;border-radius:10px;background:#4a4f55;touch-action:none;user-select:none;-webkit-user-select:none;margin:8px 0}
 .scene-sm{max-width:440px;touch-action:auto}
+.scene-q{touch-action:auto;margin:10px 0 4px}
+.scene-thumb{max-width:220px;touch-action:auto;margin:6px 0 0}
 .scene-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px}
 .scene-tools button{min-height:40px;padding:0 12px;font-size:14px}
 .scene-box{border:1px solid var(--line);border-radius:10px;padding:6px 12px 12px;background:var(--bg)}
