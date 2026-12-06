@@ -1,5 +1,6 @@
 import { queryItems, insertItem, patchItemFields, removeItem } from "/js/wix/items.js";
 import { wixRequest } from "/js/wix/client.js";
+import { DAILY_Q } from "/daily-questions.js?v=dq1";
 import { startLogin, currentUser, signOut, signInWithPassword, registerMember, verifyCode, sendReset, adminCreateAccount, preloadCaptcha, mountCaptchas, takeCaptcha } from "/js/auth.js?v=mx9469jm";
 
 const C = {
@@ -9,9 +10,9 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["daily", "Daily Question"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points", "chair"]);
-const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1 } };
+const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5 } };
 
 let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
 let supHash = "";
@@ -174,13 +175,14 @@ async function load() {
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
         adminEmails: st.adminEmails || "",
-        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1 }
+        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5 }
       } : structuredClone(DEFAULT_SETTINGS)
     };
     for (const r of resp) {
       const s = S.scen.find((x) => x.id === r.scenarioId);
       if (s) s.resp.push({ id: r._id, op: r.operatorId, text: r.response || "", score: typeof r.score === "number" ? r.score : null, shout: !!r.shoutOut, judge: r.judgedBy || "", diagram: r.diagram || "", at: r.submittedAt || "", kudo: r.kudoId || "" });
     }
+    try { S.dq = await loadDQ(etDay().slice(0, 4)); } catch (_) { S.dq = []; }
     loadError = "";
     if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
     if (notifSeen === null) setTimeout(pollNotifs, 0);
@@ -515,6 +517,76 @@ document.addEventListener("click", (e) => {
   else if (a === "person-msg") { e.preventDefault(); const k = b.dataset.k; closeProfile(); dmWith = k; if (tab() === "messages") render(); else location.hash = "#messages"; markDMRead(k); }
 }, true);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && profKey) closeProfile(); });
+/* ---------- daily question ---------- */
+const DQ = "DailyQuiz";
+const DQ_SOURCE = "NCDOT Incident Management Assistance Patrol (IMAP) Field Training Guide for Responders, 2022 Edition";
+let dqPick = null, dqPractice = null;
+const etDay = (d) => (d || new Date()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+function dqIndex(day) {
+  let [, m, d] = day.split("-").map(Number);
+  if (m === 2 && d === 29) d = 28;
+  return Math.round((Date.UTC(2027, m - 1, d) - Date.UTC(2027, 0, 1)) / 86400000) % DAILY_Q.length;
+}
+async function loadDQ(year) {
+  const out = [];
+  for (let i = 0, skip = 0; i < 80; i++) {
+    const page = await queryItems(DQ, { filters: [{ field: "day", op: "startsWith", value: year + "-" }], limit: 100, skip });
+    out.push(...page.items);
+    if (!page.hasNext) break;
+    skip += 100;
+  }
+  return out.map((r) => ({ id: r._id, op: r.operatorId || "", day: r.day || "", choice: Number(r.choice), correct: !!r.correct }));
+}
+function dqMine(day) { const o = myOp(); return o ? (S.dq || []).find((r) => r.op === o.id && r.day === day) : null; }
+function dqStats(opId, prefix) { const rows = (S.dq || []).filter((r) => r.op === opId && r.day.startsWith(prefix)); return { n: rows.length, ok: rows.filter((r) => r.correct).length }; }
+function dqStreak(opId) {
+  const days = new Set((S.dq || []).filter((r) => r.op === opId && r.correct).map((r) => r.day));
+  let n = 0; const d = new Date(etDay() + "T12:00:00Z");
+  if (!days.has(etDay())) d.setUTCDate(d.getUTCDate() - 1);
+  while (days.has(d.toISOString().slice(0, 10))) { n++; d.setUTCDate(d.getUTCDate() - 1); }
+  return n;
+}
+function viewDaily() {
+  const today = etDay(), qi = dqIndex(today), [q, opts, ans, why, ref] = DAILY_Q[qi], P = S.settings.points.daily ?? 5;
+  const me = myOp(), mine = dqMine(today), picked = mine ? mine.choice : dqPractice;
+  const done = picked !== null && picked !== undefined;
+  const dateLabel = new Date(today + "T12:00:00Z").toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
+  const choices = opts.map((o, i) => {
+    const cls = done ? (i === ans ? " dq-right" : i === picked ? " dq-wrong" : " dq-dim") : dqPick === i ? " dq-sel" : "";
+    return `<button type="button" class="dq-opt${cls}" data-act="dq-pick" data-i="${i}"${done ? " disabled" : ""}><span class="dq-letter">${"ABCD"[i]}</span><span>${esc(o)}</span>${done && i === ans ? '<span class="dq-mark">✓</span>' : done && i === picked ? '<span class="dq-mark">✕</span>' : ""}</button>`;
+  }).join("");
+  const right = done && picked === ans;
+  const result = done ? `<div class="dq-result ${right ? "ok" : "no"}"><strong>${right ? (mine ? `Correct! +${P} points` : "Correct!") : "Not quite."}</strong> ${esc(why)}<div class="small dq-ref">From ${esc(ref)}</div></div>` : "";
+  const action = done ? `<p class="small" style="margin-top:10px">${mine ? "Come back tomorrow for a new question." : "Practice only. Points go to operators on the roster."}</p>`
+    : `<button class="pri" data-act="dq-submit" ${dqPick === null ? "disabled" : ""}>${me ? "Lock in my answer" : "Check my answer"}</button><p class="small" style="margin-top:8px">${me ? `One try per day. A correct answer is worth ${P} points.` : "You're not on the operator roster, so this is practice only."}</p>`;
+  let stats = "";
+  if (me) {
+    const m = dqStats(me.id, today.slice(0, 7)), y = dqStats(me.id, today.slice(0, 4)), st = dqStreak(me.id);
+    stats = `<div class="card"><h3>Your record</h3><div class="dq-stats"><div><b>${m.ok}/${m.n}</b><span>This month</span></div><div><b>${y.ok * P}</b><span>Points this year</span></div><div><b>${st}</b><span>Day streak</span></div></div></div>`;
+  }
+  const month = today.slice(0, 7), board = {};
+  (S.dq || []).filter((r) => r.correct && r.day.startsWith(month) && op(r.op)).forEach((r) => { board[r.op] = (board[r.op] || 0) + 1; });
+  const top = Object.entries(board).sort((a, b) => b[1] - a[1] || opName(a[0]).localeCompare(opName(b[0]))).slice(0, 10);
+  const lb = `<div class="card"><h3>Top this month</h3>${top.length ? `<ol class="dq-board">${top.map(([id, n]) => `<li>${personLink(personKey("op", op(id)), opName(id))}<span>${n} correct · ${n * P} pts</span></li>`).join("")}</ol>` : '<p class="small">No correct answers yet this month. Be the first!</p>'}</div>`;
+  return `<section><h2>Daily Question</h2><p class="lead">A new question from the IMAP Field Training Guide every day. Get it right for ${P} points in the standings.</p>
+  <div class="two"><div class="card dq-card"><div class="tag">${esc(dateLabel)} · Question ${qi + 1} of ${DAILY_Q.length}</div><h3 class="dq-q">${esc(q)}</h3><div class="dq-opts">${choices}</div>${result}${action}</div>
+  <div class="dq-side">${stats}${lb}</div></div>
+  <p class="small dq-source">Questions are based on the <em>${esc(DQ_SOURCE)}</em>, published by the North Carolina Department of Transportation. The section and page for each answer are shown after you answer.</p></section>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act^='dq-']");
+  if (!b || !S || tab() !== "daily") return;
+  const a = b.dataset.act;
+  if (a === "dq-pick") { if (b.disabled) return; dqPick = Number(b.dataset.i); render(); return; }
+  if (a === "dq-submit") {
+    if (dqPick === null) return;
+    const today = etDay(), qi = dqIndex(today), ans = DAILY_Q[qi][2], me = myOp(), choice = dqPick;
+    if (!me) { dqPractice = choice; dqPick = null; render(); return; }
+    if (dqMine(today)) { dqPick = null; render(); return; }
+    const row = { operatorId: me.id, email: ME ? ME.email : "", day: today, q: qi, choice, correct: choice === ans, answeredAt: new Date().toISOString() };
+    save(async () => { const it = await insertItem(DQ, row); (S.dq = S.dq || []).push({ id: it._id, op: me.id, day: today, choice, correct: row.correct }); dqPick = null; }, row.correct ? "Correct!" : "Answer saved");
+  }
+});
 /* ---------- company chat ---------- */
 const CC = "CompanyChat", CC_SEEN = "imap-cc-seen";
 let CCM = [];
@@ -975,7 +1047,7 @@ async function postKudo(from, to, message) {
 }
 function viewPointsAdmin() {
   const y = M.slice(0, 4), rows = standings(y), P = S.settings.points;
-  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received", att: "Clean attendance month" };
+  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received", att: "Clean attendance month", daily: "Daily Question correct" };
   const adj = (S.adj || []).filter((x) => (x.month || "").startsWith(y));
   return `<section><h2>${esc(y)} points</h2><p class="lead">Add or take away points for any operator, and set how many points each award is worth. Changes show up in the standings right away.</p>
   <div class="two"><div class="card"><h3>Standings</h3>${rows.length ? `<table><thead><tr><th>#</th><th>Operator</th><th style="text-align:right">Points</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(opName(r.id))}${r.adjPts ? ` <span class="small">(adjusted ${r.adjPts > 0 ? "+" : ""}${r.adjPts})</span>` : ""}</td><td style="text-align:right"><strong>${r.total}</strong></td></tr>`).join("")}</tbody></table>` : '<p class="small">No points yet this year.</p>'}
@@ -1370,18 +1442,19 @@ function viewComeback() {
 
 function standings(year) {
   const P = S.settings.points, m = {};
-  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0 }; r[k]++; r.total += n; };
+  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r[k]++; r.total += n; };
   S.oom.filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "oom", P.oom));
   S.scen.filter((x) => x.month.startsWith(year)).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => add(r.op, "skill", P.skill)));
   S.cb.filter((x) => x.win && x.month.startsWith(year)).forEach((x) => add(x.op, "comeback", P.comeback));
   S.noms.filter((x) => (x.month || "").startsWith(year)).forEach((x) => add(x.op, "nom", P.nom));
   S.ops.forEach((o) => attMonths(year).forEach((m) => { if (attSt(o.id, m) === "clean") add(o.id, "att", P.att || 0); }));
-  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
+  (S.dq || []).filter((x) => x.correct && x.day.startsWith(year)).forEach((x) => add(x.op, "daily", P.daily ?? 5));
+  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 function viewStandings() {
   const y = M.slice(0, 4), rows = standings(y), max = rows[0]?.total || 1, P = S.settings.points;
-  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination", att: "Clean attendance month" };
+  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination", att: "Clean attendance month", daily: "Daily Question correct" };
   if (!supOk()) return viewLocked("standings");
   return `<section><h2>${esc(y)} standings</h2><p class="lead">Points: Operator of the Month ${P.oom}, Skill shout-out ${P.skill}, Most Improved win ${P.comeback}, each nomination received ${P.nom}.</p>
   ${rows.length ? `<div class="grid">${rows.map((r, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><strong style="font-size:18px">${i + 1}. ${esc(opName(r.id))}</strong><span class="score">${r.total}</span></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div><div class="small" style="margin-top:6px">${[...Object.keys(lab).filter((k) => r[k]).map((k) => `${lab[k]} ×${r[k]}`), ...(r.adjPts ? [`Adjustments ${r.adjPts > 0 ? "+" : ""}${r.adjPts}`] : [])].join(" · ")}</div></div>`).join("")}</div>` : '<p class="small">No points yet this year.</p>'}</section>
@@ -1529,7 +1602,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
@@ -1726,7 +1799,7 @@ root.addEventListener("submit", (e) => {
     if (!isAdmin()) return;
     const P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att }); S.settings.points = P; }, "Point values saved");
+    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily }); S.settings.points = P; }, "Point values saved");
   }
   if (kind === "sched") {
     if (!isAdmin()) return;
@@ -2009,7 +2082,7 @@ root.addEventListener("submit", (e) => {
   if (kind === "settings") {
     const z = splitList(g("zones")), s = splitList(g("shifts")), P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
+    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
     return save(async () => {
       if (S.settings.id) await patchItemFields(C.set, S.settings.id, row);
       else { const it = await insertItem(C.set, row); S.settings.id = it._id; }

@@ -331,3 +331,31 @@ h2 .plink{font-weight:inherit}
 .tx-newform label{margin-bottom:6px}
 .tx-note{font-size:12px;color:var(--mute);text-align:center;margin:10px 0 0}
 .tx .tx-head{margin:0}
+/* daily question */
+.dq-q{font-size:20px;line-height:1.35;margin:8px 0 14px}
+.dq-opts{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.dq-opt{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:52px;padding:10px 14px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;font-size:16px;line-height:1.3;cursor:pointer}
+.dq-opt:hover:not(:disabled){border-color:var(--asph)}
+.dq-opt:disabled{cursor:default;opacity:1}
+.dq-letter{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--panel);font-weight:800;font-size:14px}
+.dq-mark{margin-left:auto;font-weight:900;font-size:18px}
+.dq-sel{border-color:var(--asph);background:rgba(0,82,159,.1)}
+.dq-sel .dq-letter{background:var(--asph);color:#fff}
+.dq-right{border-color:#1f9d55;background:rgba(31,157,85,.1)}
+.dq-right .dq-letter{background:#1f9d55;color:#fff}
+.dq-wrong{border-color:#d93025;background:rgba(217,48,37,.08)}
+.dq-wrong .dq-letter{background:#d93025;color:#fff}
+.dq-dim{opacity:.55!important}
+.dq-result{border-radius:12px;padding:12px 14px;margin:4px 0 6px;line-height:1.45}
+.dq-result.ok{background:rgba(31,157,85,.12);border-left:4px solid #1f9d55}
+.dq-result.no{background:rgba(217,48,37,.08);border-left:4px solid #d93025}
+.dq-ref{margin-top:6px;font-style:italic}
+.dq-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.dq-stats b{display:block;font-size:26px;line-height:1.1}
+.dq-stats span{font-size:12px;opacity:.75}
+.dq-board{margin:0;padding-left:22px}
+.dq-board li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.dq-board li span{font-size:13px;opacity:.8;white-space:nowrap}
+.dq-source{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);opacity:.85}
+.dq-card .pri:disabled{opacity:.5;cursor:not-allowed}
+.dq-side .card+.card{margin-top:14px}
