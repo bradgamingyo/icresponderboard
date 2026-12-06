@@ -610,27 +610,49 @@ function markDMRead(partner) {
   DMS.filter((m) => !m.read && !mine.has(m.from) && canonKey(m.from) === partner).forEach((m) => { m.read = true; patchItemFields(DM, m.id, { read: true }).catch(() => {}); });
   updateDMBadges();
 }
+const initials = (n) => String(n || "?").trim().split(/\s+/).map((w) => w[0] || "").join("").slice(0, 2).toUpperCase();
+function dmTime(at) {
+  const d = new Date(at); if (isNaN(d)) return "";
+  const now = new Date(), same = d.toDateString() === now.toDateString();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (same) return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  if (now - d < 6 * 86400000) return d.toLocaleDateString("en-US", { weekday: "short" });
+  return d.toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" });
+}
 function dmThreadHtml() {
   const mine = dmMineSet();
   const list = DMS.filter((m) => dmPartner(m, mine) === dmWith);
-  return list.length ? list.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${esc(mine.has(m.from) ? "You" : keyName(m.from))}</strong><span>${esc(fmtAt(m.at))}</span>${mine.has(m.from) && m.read ? '<span class="small">Seen</span>' : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hello!</p>';
+  if (!list.length) return '<p class="tx-empty">No messages yet. Say hello!</p>';
+  let out = "", lastDay = "";
+  list.forEach((m, i) => {
+    const d = new Date(m.at), day = isNaN(d) ? "" : d.toDateString();
+    if (day && day !== lastDay) { out += `<div class="tx-day">${esc(d.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }))}</div>`; lastDay = day; }
+    const me = mine.has(m.from), next = list[i + 1];
+    const tail = !next || mine.has(next.from) !== me || new Date(next.at) - d > 5 * 60000;
+    out += `<div class="tx-row ${me ? "me" : "them"}"><div class="tx-b${tail ? " tail" : ""}">${esc(m.text)}</div></div>`;
+    if (tail) out += `<div class="tx-meta ${me ? "me" : "them"}">${esc(isNaN(d) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }))}${me && m.read && !next ? " · Read" : ""}</div>`;
+  });
+  return out;
 }
 function dmListHtml() {
   const mine = dmMineSet(), cs = dmConvos();
-  return cs.length ? `<ul class="list dm-list">${cs.map((c) => `<li class="${c.unread ? "unread" : ""}"><button type="button" class="dm-open" data-act="dm-open" data-k="${esc(c.partner)}"><strong>${esc(keyName(c.partner))}</strong>${c.unread ? `<span class="cbadge">${c.unread}</span>` : ""}<span class="small dm-snip">${esc(mine.has(c.last.from) ? "You: " : "")}${esc(c.last.text.slice(0, 80))}</span><span class="small">${esc(fmtAt(c.last.at))}</span></button></li>`).join("")}</ul>` : '<p class="small">No conversations yet. Start one below.</p>';
+  return cs.length ? `<ul class="tx-list">${cs.map((c) => { const n = keyName(c.partner); return `<li><button type="button" class="tx-item${c.unread ? " unread" : ""}" data-act="dm-open" data-k="${esc(c.partner)}"><span class="tx-av" aria-hidden="true">${esc(initials(n))}</span><span class="tx-mid"><span class="tx-top"><strong>${esc(n)}</strong><span class="tx-when">${esc(dmTime(c.last.at))}</span></span><span class="tx-snip">${esc(mine.has(c.last.from) ? "You: " : "")}${esc(c.last.text)}</span></span>${c.unread ? `<span class="tx-dot" aria-label="${c.unread} unread"></span>` : ""}</button></li>`; }).join("")}</ul>` : '<p class="tx-empty">No conversations yet. Tap the pencil to start one.</p>';
 }
+let dmCompose = false;
 function viewMessages() {
   if (dmWith) {
-    return `<section><div class="row" style="margin:0 0 12px"><button class="ghost" data-act="dm-back">← All messages</button></div><h2>${personLink(dmWith, keyName(dmWith))}</h2>
-    <div class="card"><div class="msgs" id="dm-msgs">${dmThreadHtml()}</div>
-    <p class="small" style="margin:8px 0 0">Messages are for work communication and may be reviewed by management.</p>
-    <form data-form="dm" class="chatform"><label>Message<textarea name="text" required rows="3" placeholder="Type a message"></textarea></label><button class="pri">Send</button></form></div></section>`;
+    const n = keyName(dmWith);
+    return `<section class="tx"><div class="tx-card"><div class="tx-head"><button class="tx-back" data-act="dm-back" aria-label="All messages">‹</button><button type="button" class="tx-who" data-act="person" data-k="${esc(canonKey(dmWith))}"><span class="tx-av sm" aria-hidden="true">${esc(initials(n))}</span><strong>${esc(n)}</strong></button><span></span></div>
+    <div class="tx-thread" id="dm-msgs">${dmThreadHtml()}</div>
+    <form data-form="dm" class="tx-compose"><label class="sr" for="dm-text">Message</label><textarea id="dm-text" name="text" required rows="1" placeholder="Message" enterkeyhint="send"></textarea><button class="tx-send" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button></form></div>
+    <p class="tx-note">Messages are for work communication and may be reviewed by management.</p></section>`;
   }
   const people = dmPeople();
-  return `<section><h2>Messages</h2><p class="lead">Private messages between drivers, supervisors and the program lead. New messages show up on their own, and you get a heads-up anywhere on the board.</p>
-  <p class="note">Messages are for work communication and may be reviewed by management.</p>
-  <div class="two"><div class="card"><h3>Conversations</h3><div id="dm-list">${dmListHtml()}</div></div>
-  <div class="card"><h3>New message</h3><form data-form="dm-new"><label>To<select name="to" required><option value="">Choose a person</option>${people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.sub ? " (" + esc(p.sub) + ")" : ""}</option>`).join("")}</select></label><label>Message<textarea name="text" required rows="3"></textarea></label><button class="pri">Send</button></form></div></div></section>`;
+  return `<section class="tx"><div class="tx-card"><div class="tx-head list"><h2>Messages</h2><button class="tx-new" data-act="dm-compose" aria-label="New message" aria-expanded="${dmCompose}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button></div>
+  ${dmCompose ? `<form data-form="dm-new" class="tx-newform"><label>To<select name="to" required><option value="">Choose a person</option>${people.map((p) => `<option value="${esc(p.key)}">${esc(p.name)}${p.sub ? " (" + esc(p.sub) + ")" : ""}</option>`).join("")}</select></label><div class="tx-compose inline"><label class="sr" for="dm-new-text">Message</label><textarea id="dm-new-text" name="text" required rows="1" placeholder="Message"></textarea><button class="tx-send" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button></div></form>` : ""}
+  <div id="dm-list">${dmListHtml()}</div></div>
+  <p class="tx-note">Messages are for work communication and may be reviewed by management.</p></section>`;
 }
 function dmToast(m, count) {
   let w = document.getElementById("chat-toast");
@@ -1472,6 +1494,7 @@ root.addEventListener("click", (e) => {
   if (a === "tabmenu") { tabMenu = !tabMenu; return render(); }
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
+  if (a === "dm-compose") { dmCompose = !dmCompose; render(); if (dmCompose) { const sel = document.querySelector("[data-form=dm-new] select"); if (sel) sel.focus(); } return; }
   if (a === "special-close") { try { localStorage.setItem(SPECIAL_KEY + ME.email, "1"); } catch (_) {} const el = b.closest(".home-special"); if (el) el.remove(); return; }
   if (a === "home-enter") { e.preventDefault(); try { sessionStorage.setItem(HOME_KEY, "1"); } catch (_) {} if (location.hash !== "#month") location.hash = "#month"; else render(); window.scrollTo(0, 0); return; }
   if (a === "askpush-on") { b.disabled = true; b.textContent = "Turning on…"; pushOn().then(() => { askPush = false; render(); }); return; }
@@ -1874,7 +1897,7 @@ root.addEventListener("submit", (e) => {
     const from = meKey();
     if (!from) { setStatus("Set up your profile first"); return; }
     const row = { convo: [from, to].sort().join("|"), fromKey: from, toKey: to, fromName: myName() || ME.email, toName: keyName(to), text, sentAt: new Date().toISOString(), read: false };
-    return save(async () => { const it = await insertItem(DM, row); DMS.push({ id: it._id, from, to, text, at: row.sentAt, read: false }); dmSeen && dmSeen.add(it._id); dmWith = canonKey(to); }, "Sent");
+    return save(async () => { const it = await insertItem(DM, row); DMS.push({ id: it._id, from, to, text, at: row.sentAt, read: false }); dmSeen && dmSeen.add(it._id); dmWith = canonKey(to); dmCompose = false; }, "Sent");
   }
   if (kind === "kudo") {
     if (!g("from") || !g("to") || !g("text")) return;
@@ -1980,7 +2003,12 @@ window.addEventListener("pointermove", (e) => {
 });
 window.addEventListener("pointerup", () => { drag = null; });
 window.addEventListener("pointercancel", () => { drag = null; });
+root.addEventListener("keydown", (e) => {
+  const ta = e.target.closest && e.target.closest(".tx-compose textarea");
+  if (ta && e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (ta.value.trim()) ta.form.requestSubmit(); }
+});
 root.addEventListener("input", (e) => {
+  if (e.target.closest && e.target.closest(".tx-compose textarea")) { const t = e.target; t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
   if (e.target.name === "text" && e.target.closest("[data-form=answer]")) ansText = e.target.value;
   if (e.target.id === "roster-q") {
     const q = low(e.target.value);
