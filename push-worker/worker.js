@@ -22,7 +22,9 @@ export default {
     ctx.waitUntil(run(env).catch((e) => console.log("run failed", e && e.stack || e)));
   },
   async fetch(req, env) {
-    if (new URL(req.url).pathname === "/run") {
+    const path = new URL(req.url).pathname;
+    if (path === "/writeups") return writeups(req, env);
+    if (path === "/run") {
       try { return Response.json(await run(env)); } catch (e) { return Response.json({ error: String(e && e.message || e) }, { status: 500 }); }
     }
     return new Response("IMAP Board push worker is running.");
@@ -177,6 +179,88 @@ async function weeklyBackup(env) {
     { fieldPath: "lastBackupItems", action: "SET_FIELD", setFieldOptions: { value: total } },
   ] } }, "PATCH").catch(() => {});
   return `backed up ${total} items from ${colls.length} collections`;
+}
+
+/* ---------- supervisor write-ups ----------
+   Write-ups live in the admin-only "WriteUps" collection. The board can't read it
+   directly; it calls this endpoint with the signed-in person's Wix token, and we
+   only answer if that person is a supervisor or an admin. */
+const ORIGINS = ["https://icresponderboard.com", "https://www.icresponderboard.com"];
+const LEVELS = ["Verbal warning", "Written warning", "Write-up", "Terminated"];
+function cors(req) {
+  const o = req.headers.get("Origin") || "";
+  return { "Access-Control-Allow-Origin": ORIGINS.includes(o) ? o : ORIGINS[0], "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization", "Vary": "Origin" };
+}
+async function whoIs(token) {
+  if (!token) return "";
+  const r = await fetch("https://www.wixapis.com/members/v1/members/my?fieldsets=FULL", { headers: { Authorization: token } });
+  if (!r.ok) return "";
+  const j = await r.json();
+  return String(j.member && j.member.loginEmail || "").trim().toLowerCase();
+}
+async function staffRole(env, email) {
+  if (!email) return "";
+  const [set, sups] = await Promise.all([query(env, "BoardSettings", {}, 1), queryAll(env, "Supervisors", {})]);
+  const admins = String(set[0] && set[0].adminEmails || "").toLowerCase().split(/[\s,;]+/).filter(Boolean);
+  if (!admins.length) admins.push("jbuchanan@incidentclear.com");
+  if (admins.includes(email)) return "admin";
+  return sups.some((s) => String(s.email || "").trim().toLowerCase() === email) ? "sup" : "";
+}
+async function writeups(req, env) {
+  const h = cors(req);
+  if (req.method === "OPTIONS") return new Response(null, { headers: h });
+  const out = (body, status = 200) => Response.json(body, { status, headers: h });
+  try {
+    if (req.method !== "POST") return out({ error: "POST only" }, 405);
+    const email = await whoIs(req.headers.get("Authorization") || "");
+    const role = await staffRole(env, email);
+    if (!role) return out({ error: "Only supervisors and admins can use write-ups." }, 403);
+    const b = await req.json().catch(() => ({}));
+    if (b.action === "list") {
+      const rows = await queryAll(env, "WriteUps", {});
+      return out({ role, rows: rows.map((r) => ({ id: r.id, op: r.operatorId, name: r.operatorName, zone: r.zone, shift: r.shift, level: r.level, date: r.incidentDate, reason: r.reason, by: r.issuedBy, at: r.createdAt })) });
+    }
+    if (b.action === "add" || b.action === "terminate") {
+      const level = b.action === "terminate" ? "Terminated" : String(b.level || "");
+      if (!LEVELS.includes(level) || !b.op || !String(b.reason || "").trim()) return out({ error: "Missing operator, level or reason." }, 400);
+      const opRow = (await query(env, "Operators", { _id: { $eq: b.op } }, 1))[0];
+      if (!opRow) return out({ error: "That operator is no longer on the roster." }, 404);
+      const now = new Date().toISOString();
+      const rec = { operatorId: opRow.id, operatorName: opRow.name || "", operatorEmail: String(opRow.email || "").trim().toLowerCase(), zone: opRow.zone || "", shift: opRow.shift || "", level, incidentDate: String(b.date || now.slice(0, 10)), reason: String(b.reason).slice(0, 4000), issuedBy: String(b.by || email).slice(0, 120), issuedByEmail: email, createdAt: now };
+      await insertMany(env, "WriteUps", [rec]);
+      const removed = level === "Terminated" ? await removeOperator(env, opRow) : null;
+      if (level !== "Verbal warning") {
+        const set = await query(env, "BoardSettings", {}, 1);
+        const admins = String(set[0] && set[0].adminEmails || "jbuchanan@incidentclear.com").toLowerCase().split(/[\s,;]+/).filter(Boolean).filter((a) => a !== email);
+        if (admins.length) await insertMany(env, "Notifications", admins.map((a) => ({ to: "email:" + a, kind: "writeup", title: level === "Terminated" ? `${rec.operatorName} was terminated` : `${level} issued to ${rec.operatorName}`, body: `By ${rec.issuedBy}: ${rec.reason}`, link: "/supervisor.html#writeups", from: rec.issuedBy, createdAt: now, read: false })));
+      }
+      return out({ ok: true, removed });
+    }
+    return out({ error: "Unknown action" }, 400);
+  } catch (e) {
+    return out({ error: String(e && e.message || e) }, 500);
+  }
+}
+async function removeOperator(env, o) {
+  const email = String(o.email || "").trim().toLowerCase(), done = [];
+  const del = (coll, ids) => ids.length ? wix(env, "/wix-data/v2/bulk/items/remove", { dataCollectionId: coll, dataItemIds: ids }) : null;
+  await wix(env, "/wix-data/v2/items/" + o.id + "?dataCollectionId=Operators", null, "DELETE"); done.push("roster");
+  const keys = ["op:" + o.id]; if (email) keys.push("email:" + email);
+  const subs = (await queryAll(env, "PushSubscriptions", {})).filter((s) => keys.some((k) => (" " + (s.keys || "") + " ").includes(" " + k + " ")));
+  await del("PushSubscriptions", subs.map((s) => s.id)); if (subs.length) done.push("phone alerts");
+  if (email) {
+    const accts = await queryAll(env, "Accounts", { email: { $eq: email } });
+    await del("Accounts", accts.map((a) => a.id)); if (accts.length) done.push("board access");
+    const m = await wix(env, "/members/v1/members/query", { query: { filter: { loginEmail: { $eq: email } }, paging: { limit: 5 } } });
+    for (const mem of (m.members || [])) { await wix(env, "/members/v1/members/" + mem.id, null, "DELETE"); done.push("login"); }
+    const set = (await query(env, "BoardSettings", {}, 1))[0];
+    if (set) {
+      const blocked = String(set.blockedEmails || "").split(/[\s,;]+/).filter(Boolean);
+      if (!blocked.includes(email)) blocked.push(email);
+      await wix(env, "/wix-data/v2/items/" + set.id, { dataCollectionId: "BoardSettings", patch: { dataItemId: set.id, fieldModifications: [{ fieldPath: "blockedEmails", action: "SET_FIELD", setFieldOptions: { value: blocked.join(",") } }] } }, "PATCH");
+    }
+  }
+  return done;
 }
 
 /* ---------- main ---------- */

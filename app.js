@@ -1,5 +1,5 @@
 import { queryItems, insertItem, patchItemFields, removeItem } from "/js/wix/items.js";
-import { wixRequest } from "/js/wix/client.js";
+import { wixRequest, accessToken } from "/js/wix/client.js";
 import { DAILY_Q } from "/daily-questions.js?v=dq1";
 import { startLogin, currentUser, signOut, signInWithPassword, registerMember, verifyCode, sendReset, adminCreateAccount, preloadCaptcha, mountCaptchas, takeCaptcha } from "/js/auth.js?v=mx9469jm";
 
@@ -10,7 +10,7 @@ const C = {
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
-const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["daily", "Daily Question"], ["ranks", "Standings"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
+const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["writeups", "Write-ups"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["daily", "Daily Question"], ["ranks", "Standings"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points"]);
 const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5, dqchamp: 10 } };
 
@@ -174,7 +174,7 @@ async function load() {
         deadline: st.nominationDeadline || 25,
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
-        adminEmails: st.adminEmails || "",
+        adminEmails: st.adminEmails || "", blocked: emailList(st.blockedEmails),
         lastBackupAt: st.lastBackupAt || "", lastBackupItems: Number(st.lastBackupItems) || 0,
         points: { oom: st.pointsOom ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5, dqchamp: st.pointsDqChamp ?? 10 }
       } : structuredClone(DEFAULT_SETTINGS)
@@ -609,6 +609,85 @@ document.addEventListener("click", (e) => {
     }, row.correct ? "Correct!" : "Answer saved").then(() => { if (nb) showPop({ t: `${nb[1]} badge earned!`, m: `That's ${nb[0]} correct Daily Questions in a row. Your new badge shows next to your name across the board.`, s: "Keep the streak going tomorrow." }); });
   }
 });
+/* ---------- write-ups (supervisor panel) ---------- */
+// Records live in an admin-only Wix collection. The board reads and writes them through
+// the IMAP Board worker, which checks that the signed-in person is a supervisor or admin.
+const WORKER = "https://icresponderboard.bradgamingyo.workers.dev";
+const WU_LEVELS = [["Verbal warning", "wu-1"], ["Written warning", "wu-2"], ["Write-up", "wu-3"], ["Terminated", "wu-4"]];
+let WU = { rows: null, loading: false, err: "" }, wuStep = 0, wuDraft = null;
+async function wuCall(body) {
+  const r = await fetch(WORKER + "/writeups", { method: "POST", headers: { "Content-Type": "application/json", Authorization: await accessToken() }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "The write-up service didn't respond. Try again in a minute.");
+  return j;
+}
+async function wuLoad() {
+  if (WU.loading) return;
+  WU.loading = true; WU.err = "";
+  try { WU.rows = (await wuCall({ action: "list" })).rows || []; } catch (e) { WU.err = e.message; WU.rows = WU.rows || []; }
+  WU.loading = false;
+  if (tab() === "writeups") render();
+}
+const wuCls = (lvl) => (WU_LEVELS.find(([l]) => l === lvl) || ["", "wu-1"])[1];
+const wuDate = (d) => d ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
+function wuHistoryFor(opId) {
+  const rows = (WU.rows || []).filter((r) => r.op === opId).sort((a, b) => String(b.date + b.at).localeCompare(String(a.date + a.at)));
+  if (!opId) return '<p class="small">Pick an operator to see their past write-ups.</p>';
+  if (!rows.length) return '<p class="small">No write-ups on file for this operator.</p>';
+  return `<p class="small"><strong>${rows.length} on file.</strong></p><ul class="list">${rows.map((r) => `<li><div><span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span> <span class="small">${esc(wuDate(r.date))} · by ${esc(r.by)}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>`;
+}
+function viewWriteups() {
+  if (!supOk()) return viewLocked();
+  if (WU.rows === null && !WU.loading) setTimeout(wuLoad, 0);
+  const today = etDay();
+  const rows = (WU.rows || []).filter((r) => crewOk({ zone: r.zone, shift: r.shift })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const list = WU.rows === null ? '<p class="small">Loading write-ups…</p>' : rows.length ? `<ul class="list">${rows.map((r) => `<li><div><strong>${esc(r.name)}</strong> <span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span><div class="small">${esc(r.zone)} · ${esc(r.shift)} · ${esc(wuDate(r.date))} · by ${esc(r.by)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>` : '<p class="small">No write-ups on file.</p>';
+  return `<section><h2>Write-ups</h2><p class="lead">Document a verbal warning, written warning, write-up or termination. Only supervisors and admins can see these records. Operators never see them on the board.</p>${WU.err ? `<p class="note">${esc(WU.err)}</p>` : ""}${noRoster()}
+  <div class="two"><div class="card"><h3>New write-up</h3><form data-form="writeup">
+  <label>Operator<select name="op" required data-role="wu-op">${opOptions()}</select></label>
+  <label>Level<select name="level" required data-role="wu-level">${WU_LEVELS.map(([l]) => `<option>${l}</option>`).join("")}</select></label>
+  <p class="note wu-term-note" hidden>Terminated permanently removes this operator from the board: their roster spot, standings, sign-in and phone alerts. The write-up record is kept. You'll be asked to confirm twice.</p>
+  <label>Date of incident<input name="date" type="date" required value="${esc(today)}" max="${esc(today)}"></label>
+  <label>What happened<textarea name="reason" rows="5" required placeholder="Describe the issue, dates, any prior coaching, and what's expected going forward"></textarea></label>
+  ${supByField()}
+  <button class="pri">Save write-up</button></form>
+  <div class="wu-hist" id="wu-hist"><h3 style="margin-top:20px">History for this operator</h3><div id="wu-hist-body">${wuHistoryFor("")}</div></div></div>
+  <div class="card"><h3>All write-ups${rows.length ? ` (${rows.length})` : ""}</h3>${list}</div></div></section>`;
+}
+function wuModal() {
+  let w = document.getElementById("notice");
+  if (!w) { w = document.createElement("div"); w.id = "notice"; w.className = "notice-wrap"; document.body.appendChild(w); }
+  if (!wuStep || !wuDraft) { w.hidden = true; return; }
+  w.hidden = false;
+  const name = esc(wuDraft.name);
+  w.innerHTML = wuStep === 1
+    ? `<div class="notice wu-warn" role="alertdialog" aria-modal="true" aria-labelledby="wu-h"><div class="notice-badge">⚠️</div><h3 id="wu-h">Warning 1 of 2</h3><p>You're about to <strong>terminate ${name}</strong>.</p><p class="small">This permanently removes them from the IMAP Board: their roster spot, standings, sign-in and phone alerts. Make sure this has been approved by management.</p><div class="row" style="justify-content:center"><button data-wu="cancel">Cancel</button><button class="danger" data-wu="next">I understand, continue</button></div></div>`
+    : `<div class="notice wu-warn" role="alertdialog" aria-modal="true" aria-labelledby="wu-h"><div class="notice-badge">⛔</div><h3 id="wu-h">Final warning 2 of 2</h3><p>This <strong>cannot be undone</strong>. ${name} will be removed from the board permanently.</p><label class="small" style="text-align:left">Type <strong>${name}</strong> to confirm<input id="wu-confirm" autocomplete="off"></label><div class="row" style="justify-content:center"><button data-wu="cancel">Cancel</button><button class="danger" data-wu="go" disabled>Terminate permanently</button></div></div>`;
+  const inp = document.getElementById("wu-confirm");
+  if (inp) { inp.focus(); inp.addEventListener("input", () => { w.querySelector('[data-wu="go"]').disabled = low(inp.value) !== low(wuDraft.name); }); }
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-wu]");
+  if (!b) return;
+  const a = b.dataset.wu;
+  if (a === "cancel") { wuStep = 0; wuDraft = null; wuModal(); return; }
+  if (a === "next") { wuStep = 2; wuModal(); return; }
+  if (a === "go" && wuDraft) {
+    const d = wuDraft; wuStep = 0; wuDraft = null; wuModal();
+    setStatus("Removing " + d.name + "…");
+    try {
+      await wuCall({ action: "terminate", op: d.op, date: d.date, reason: d.reason, by: d.by });
+      S.ops = S.ops.filter((o) => o.id !== d.op);
+      setStatus(d.name + " was terminated and removed from the board");
+      WU.rows = null; wuLoad();
+    } catch (err) { setStatus(err.message); }
+    render();
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.dataset && e.target.dataset.role === "wu-op") { const h = document.getElementById("wu-hist-body"); if (h) h.innerHTML = wuHistoryFor(e.target.value); }
+  if (e.target.dataset && e.target.dataset.role === "wu-level") { const n = document.querySelector(".wu-term-note"); if (n) n.hidden = e.target.value !== "Terminated"; }
+});
 /* ---------- company chat ---------- */
 const CC = "CompanyChat", CC_SEEN = "imap-cc-seen";
 let CCM = [];
@@ -1027,6 +1106,7 @@ function acctRole(email) {
 }
 function notInvited() {
   if (!S || AUTH !== "ok" || !ME) return false;
+  if ((S.settings.blocked || []).includes(ME.email) && !adminEmails().includes(ME.email)) return true;
   if (adminEmails().includes(ME.email)) return false;
   if (S.sups.some((o) => o.email && o.email === ME.email)) return false;
   return !S.acct.some((a) => a.email === ME.email);
@@ -1617,7 +1697,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "ranks" ? viewRanks() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "writeups" ? viewWriteups() : t === "ranks" ? viewRanks() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
@@ -1910,6 +1990,17 @@ root.addEventListener("submit", (e) => {
         S.settings.codeHash = nh; supHash = nh; try { sessionStorage.setItem("imap-sup", nh); } catch (_) {}
       }, "Passcode changed"));
     });
+    return;
+  }
+  if (kind === "writeup") {
+    if (!supOk()) return;
+    pendingPop = null;
+    const o = op(g("op")), level = g("level"), reason = g("reason");
+    if (!o || !level || !reason) { setStatus("Pick an operator and describe what happened"); return; }
+    const draft = { op: o.id, name: o.name, level, date: g("date"), reason, by: g("by") || myName() || ME.email };
+    if (level === "Terminated") { wuDraft = draft; wuStep = 1; wuModal(); return; }
+    setStatus("Saving…");
+    wuCall({ action: "add", ...draft }).then(() => { f.reset(); setStatus(level + " saved for " + o.name); WU.rows = null; wuLoad(); }).catch((err) => setStatus(err.message));
     return;
   }
   if (kind === "nominate") {

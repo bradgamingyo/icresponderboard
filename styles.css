@@ -378,3 +378,13 @@ h2 .plink{font-weight:inherit}
 .dq-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .dq-badge{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px dashed var(--line);opacity:.5;filter:grayscale(1)}
 .dq-badge.on{opacity:1;filter:none;border-style:solid;background:#ffe7dc;color:#a63b0a;border-color:#f5b89a}
+/* write-ups */
+.wu-tag{display:inline-block;font-size:12px;font-weight:800;padding:2px 9px;border-radius:999px;border:1px solid;vertical-align:middle}
+.wu-1{background:#eef4fb;color:#24507d;border-color:#b9cfe6}
+.wu-2{background:#fff6dc;color:#7a5600;border-color:#efd389}
+.wu-3{background:#ffe9dc;color:#9a3d06;border-color:#f3b994}
+.wu-4{background:#fde4e4;color:#a1161c;border-color:#efa3a6}
+button.danger{background:#c81e1e;border-color:#c81e1e;color:#fff}
+button.danger:disabled{opacity:.45;cursor:not-allowed}
+.wu-warn label{display:block;margin:12px 0}
+.wu-warn input{width:100%;margin-top:6px}
