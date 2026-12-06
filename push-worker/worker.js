@@ -3,6 +3,8 @@
 // and sends a phone push to everyone who turned on phone alerts.
 // It also sends the Daily Question reminder (day shift 7 AM, night shift 3 PM) and crowns last month's
 // Daily Question Champion on the 1st of each month.
+// Once a week it saves a full backup of every board collection into the
+// admin-only "Backups" collection in Wix (the last 8 weekly backups are kept).
 //
 // Settings it needs (Cloudflare > Worker > Settings > Variables and Secrets):
 //   WIX_API_KEY        (Secret)  Wix API key with Wix Data permissions
@@ -130,10 +132,57 @@ async function crownChampion(env, et) {
   return "crowned " + names.join(", ");
 }
 
+/* ---------- weekly backup ---------- */
+const BACKUP_EVERY_DAYS = 7, BACKUP_KEEP = 8, CHUNK = 250000;
+async function wixList(env) {
+  const r = await fetch("https://www.wixapis.com/wix-data/v2/collections?paging.limit=100", { headers: { Authorization: env.WIX_API_KEY, "wix-site-id": env.WIX_SITE_ID } });
+  if (!r.ok) throw new Error("list collections " + r.status);
+  return ((await r.json()).collections || []).map((c) => c.id).filter((id) => !id.includes("/") && id !== "Backups");
+}
+async function latestMarker(env) {
+  const j = await wix(env, "/wix-data/v2/items/query", { dataCollectionId: "Backups", query: { filter: { coll: { $hasSome: ["_meta", "_start"] } }, sort: [{ fieldName: "backupId", order: "DESC" }], paging: { limit: 20 } } });
+  return (j.dataItems || []).map((x) => x.data);
+}
+async function weeklyBackup(env) {
+  const marks = await latestMarker(env);
+  const lastDone = marks.find((m) => m.coll === "_meta"), lastStart = marks.find((m) => m.coll === "_start");
+  if (lastDone && Date.now() - Date.parse(lastDone.backupId) < BACKUP_EVERY_DAYS * 86400000) return "up to date";
+  if (lastStart && (!lastDone || lastStart.backupId > lastDone.backupId) && Date.now() - Date.parse(lastStart.backupId) < 30 * 60000) return "in progress";
+  const backupId = new Date().toISOString();
+  await insertMany(env, "Backups", [{ backupId, coll: "_start", part: 0, parts: 0, count: 0, data: "" }]);
+  const colls = await wixList(env), summary = {};
+  let total = 0;
+  for (const c of colls) {
+    const items = await queryAll(env, c, {});
+    const json = JSON.stringify(items);
+    const parts = Math.max(1, Math.ceil(json.length / CHUNK));
+    const rows = [];
+    for (let i = 0; i < parts; i++) rows.push({ backupId, coll: c, part: i + 1, parts, count: items.length, data: json.slice(i * CHUNK, (i + 1) * CHUNK) });
+    for (const r of rows) await insertMany(env, "Backups", [r]);
+    summary[c] = items.length; total += items.length;
+  }
+  await insertMany(env, "Backups", [{ backupId, coll: "_meta", part: 0, parts: 0, count: total, data: JSON.stringify(summary) }]);
+  // keep only the newest backups
+  const all = await queryAll(env, "Backups", { coll: { $eq: "_meta" } });
+  const old = all.map((m) => m.backupId).sort().reverse().slice(BACKUP_KEEP);
+  for (const id of old) {
+    const items = await queryAll(env, "Backups", { backupId: { $eq: id } });
+    for (let i = 0; i < items.length; i += 100) await wix(env, "/wix-data/v2/bulk/items/remove", { dataCollectionId: "Backups", dataItemIds: items.slice(i, i + 100).map((x) => x.id) });
+  }
+  const stale = await queryAll(env, "Backups", { coll: { $eq: "_start" }, backupId: { $ne: backupId } });
+  if (stale.length) await wix(env, "/wix-data/v2/bulk/items/remove", { dataCollectionId: "Backups", dataItemIds: stale.map((x) => x.id) });
+  const set = await query(env, "BoardSettings", {}, 1);
+  if (set[0]) await wix(env, "/wix-data/v2/items/" + set[0].id, { dataCollectionId: "BoardSettings", patch: { dataItemId: set[0].id, fieldModifications: [
+    { fieldPath: "lastBackupAt", action: "SET_FIELD", setFieldOptions: { value: backupId } },
+    { fieldPath: "lastBackupItems", action: "SET_FIELD", setFieldOptions: { value: total } },
+  ] } }, "PATCH").catch(() => {});
+  return `backed up ${total} items from ${colls.length} collections`;
+}
+
 /* ---------- main ---------- */
 async function run(env) {
   const et = etNow();
-  const jobs0 = await Promise.allSettled([dailyReminder(env, et), crownChampion(env, et)]);
+  const jobs0 = await Promise.allSettled([dailyReminder(env, et), crownChampion(env, et), weeklyBackup(env)]);
   const daily = jobs0.map((r) => r.status === "fulfilled" ? r.value : "error: " + (r.reason && r.reason.message || r.reason));
   const since = new Date(Date.now() - WINDOW_MIN * 60000).toISOString();
   const [notifs, dms, subs] = await Promise.all([

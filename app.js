@@ -175,6 +175,7 @@ async function load() {
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
         adminEmails: st.adminEmails || "",
+        lastBackupAt: st.lastBackupAt || "", lastBackupItems: Number(st.lastBackupItems) || 0,
         points: { oom: st.pointsOom ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5, dqchamp: st.pointsDqChamp ?? 10 }
       } : structuredClone(DEFAULT_SETTINGS)
     };
@@ -1058,9 +1059,16 @@ function viewNotInvited() {
   const list = [...S.acct, ...extra].sort((a, b) => acctRank(a.email) - acctRank(b.email) || String(a.name).localeCompare(String(b.name)));
   const when = (a) => (a.id && !a.pwOk ? "Still on temporary password · " : "") + (a.first ? `Joined ${esc(fmtAt(a.first))} · Last signed in ${esc(fmtAt(a.last))}` : a.id ? "Account created · hasn't signed in yet" : "Signed up before tracking started");
   return `<section><h2>Accounts (${list.length})</h2><p class="lead">Everyone who has signed in to the board. For security, nobody can see or type in someone else's password. Tap <strong>Send password reset</strong> and they'll get an email with a link to set a new one.</p><div class="card" style="margin-bottom:20px"><h3>Create an account for someone</h3><p class="small">Set a temporary password and share it with them. They can change it any time with Forgot password? on the sign-in page.</p><form data-form="acct-create"><div class="f2"><label>First name<input name="first" required autocomplete="off"></label><label>Last name<input name="last" required autocomplete="off"></label></div><div class="f2"><label>Work email<input name="email" type="email" required autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="name@incidentclear.com"></label><label>Temporary password<input name="password" type="text" required minlength="6" autocapitalize="off" spellcheck="false" autocomplete="off"></label></div><div class="cap-box"></div><button class="pri">Create account</button></form></div>${list.length ? `<div class="card"><ul class="list">${list.map((a) => `<li><div><strong>${esc(a.name || a.email)}</strong> <span class="tag">${esc(acctRole(a.email))}</span><div class="small">${esc(a.email)}</div><div class="small">${when(a)}</div></div><div class="row" style="margin-top:0"><button class="ghost" data-act="acct-reset" data-email="${esc(a.email)}">Send password reset</button></div></li>`).join("")}</ul></div>` : '<div class="card empty"><p>No one has signed in yet.</p></div>'}<p class="small" style="margin-top:16px">People show up here when they sign in. To delete someone's account completely, use your Wix dashboard under Contacts → Site Members.</p></section>`;
-}function viewPasscodes() {
+}
+function backupNote() {
+  const at = S.settings.lastBackupAt;
+  if (!at) return '<div class="card" style="margin-bottom:16px"><strong>Automatic backups</strong><p class="small" style="margin:4px 0 0">The first weekly backup hasn\'t run yet. It saves everything on the board once a week.</p></div>';
+  const d = new Date(at), next = new Date(d.getTime() + 7 * 86400000), f = (x) => x.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return `<div class="card" style="margin-bottom:16px"><strong>✅ Automatic backups are on</strong><p class="small" style="margin:4px 0 0">Last backup: ${esc(f(d))} (${S.settings.lastBackupItems} items). Next one around ${esc(f(next))}. The last 8 weekly backups are kept safely in Wix.</p></div>`;
+}
+function viewPasscodes() {
   const sups = S.sups.slice().sort((a, b) => (b.title ? 1 : 0) - (a.title ? 1 : 0) || a.name.localeCompare(b.name));
-  return `<section><h2>Access</h2><p class="lead">Everyone signs in with their @incidentclear.com work email. Use this page to choose who can open the Supervisor Panel and this Admin Panel. Everyone else with a work email can see the main board.</p><div class="two">
+  return `<section><h2>Access</h2><p class="lead">Everyone signs in with their @incidentclear.com work email. Use this page to choose who can open the Supervisor Panel and this Admin Panel. Everyone else with a work email can see the main board.</p>${backupNote()}<div class="two">
   <div class="card"><h3>Admin Panel</h3><p class="small">These work emails can open the Admin Panel and the Supervisor Panel. One email per line.</p><form data-form="access-admins"><label>Admin emails<textarea name="emails" rows="4" required>${esc(adminEmails().join("\n"))}</textarea></label><button class="pri">Save admin emails</button></form></div>
   <div class="card"><h3>Supervisor Panel</h3><p class="small">Enter each supervisor's work email so they can open the Supervisor Panel. Leave it blank to block access.</p>${sups.length ? sups.map((o) => `<form data-form="sup-email" data-id="${esc(o.id)}" style="margin-bottom:16px"><label>${esc(o.name)}${o.title ? ` · ${esc(o.title)}` : ""}<input name="email" type="email" autocapitalize="off" spellcheck="false" placeholder="name@incidentclear.com" value="${esc(o.email)}"></label><button class="ghost">Save</button></form>`).join("") : '<p class="small">Add supervisors in the Supervisors tab first.</p>'}</div></div></section>`;
 }
