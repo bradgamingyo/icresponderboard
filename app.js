@@ -4,15 +4,15 @@ import { DAILY_Q } from "/daily-questions.js?v=dq1";
 import { startLogin, currentUser, signOut, signInWithPassword, registerMember, verifyCode, sendReset, adminCreateAccount, preloadCaptcha, mountCaptchas, takeCaptcha } from "/js/auth.js?v=mx9469jm";
 
 const C = {
-  ops: "Operators", noms: "Nominations", oom: "OperatorOfMonth", chair: "BossChair",
+  ops: "Operators", noms: "Nominations", oom: "OperatorOfMonth",
   scen: "SkillScenarios", resp: "SkillResponses", cb: "Comebacks", set: "BoardSettings",
   sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts", att: "Attendance"
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
 const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["daily", "Daily Question"], ["ranks", "Standings"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
-const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points", "chair"]);
-const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, chair: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5 } };
+const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points"]);
+const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5 } };
 
 let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
 let supHash = "";
@@ -150,7 +150,7 @@ async function all(id) {
 }
 async function load() {
   try {
-    const [ops, noms, oom, chair, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
+    const [ops, noms, oom, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
     const st = set[0];
     S = {
       ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "", bio: r.bio || "" })),
@@ -163,7 +163,6 @@ async function load() {
       sug: sug.map((r) => ({ id: r._id, name: r.name || "", cat: r.category || "", text: r.suggestion || "", at: r.submittedAt || "", status: r.status || "New", note: r.supervisorNote || "", assigned: r.assignedTo || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       noms: noms.map((r) => ({ id: r._id, kudo: r.kudoId || "", prog: r.program, month: r.month, op: r.operatorId, by: r.nominatedBy || "", reason: r.reason || "", crit: String(r.criteria || "").split(" | ").filter(Boolean) })),
       oom: oom.map((r) => ({ id: r._id, month: r.month, zone: r.zone, shift: r.shift, op: r.operatorId, announced: !!r.announced, by: r.announcedBy || "" })),
-      chair: chair.map((r) => ({ id: r._id, month: r.month, op: r.operatorId, problem: r.problem || "", solution: r.solution || "", decision: r.decision || "Pending", explain: r.explanation || "" })),
       scen: scen.map((r) => ({ id: r._id, month: r.month, title: r.title || "", text: r.situation || "", scene: r.scene || "", release: r.releaseAt || "", resp: [] })),
       cb: cb.map((r) => ({ id: r._id, kudo: r.kudoId || "", month: r.month, op: r.operatorId, area: r.area || "", before: r.lastMonth || "", after: r.thisMonth || "", win: !!r.winner })),
       settings: st ? {
@@ -175,7 +174,7 @@ async function load() {
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
         adminEmails: st.adminEmails || "",
-        points: { oom: st.pointsOom ?? 10, chair: st.pointsChair ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5 }
+        points: { oom: st.pointsOom ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5 }
       } : structuredClone(DEFAULT_SETTINGS)
     };
     for (const r of resp) {
@@ -1084,10 +1083,8 @@ function viewSupsAdmin() {  return `<section><h2>Supervisors</h2><p class="lead"
 }
 function viewNomsAdmin() {
   const noms = S.noms.filter((x) => x.month === M).sort((a, b) => opName(a.op).localeCompare(opName(b.op)));
-  const oomN = noms.filter((x) => x.prog === "oom"), chairN = noms.filter((x) => x.prog === "chair");
+  const oomN = noms.filter((x) => x.prog === "oom");
   const cbs = S.cb.filter((c) => c.month === M);
-  const lastChair = S.chair.find((x) => x.month === shift(M, -1));
-  const seated = S.chair.find((x) => x.month === M);
   const where = (id) => { const o = op(id); return o ? `<span class="small">${esc(o.zone)} · ${esc(o.shift)}</span>` : ""; };
   const item = (x, action) => `<li><div><strong>${esc(opName(x.op))}</strong> ${where(x.op)}<div class="small">Nominated by ${esc(x.by || "a supervisor")}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(x.reason)}</div>${critTags(x.crit)}<div class="row">${action}${delBtn("nom|" + x.id, "Remove")}</div></div></li>`;
   const oomItem = (x) => {
@@ -1096,11 +1093,6 @@ function viewNomsAdmin() {
     const taken = o && S.oom.find((w) => w.month === M && w.zone === o.zone && w.shift === o.shift);
     if (o && isSpare(o.zone) && !won) return item(x, '<span class="small">Spare operator: pick them from the zone they covered on the Operator of the Month tab.</span>');
     return item(x, won ? '<span class="ok">Winner</span>' : !o ? "" : `<button class="${taken ? "" : "pri"}" data-act="pick-oom" data-key="${esc(o.zone + "|" + o.shift)}" data-op="${esc(x.op)}">${taken ? "Make winner instead" : "Pick as winner"}</button>`);
-  };
-  const chairItem = (x) => {
-    if (seated) return item(x, seated.op === x.op ? '<span class="ok">In the chair</span>' : "");
-    if (lastChair && lastChair.op === x.op) return item(x, '<span class="warn">Not eligible: held the chair last month</span>');
-    return item(x, `<button class="pri" data-act="pick-chair" data-op="${esc(x.op)}">Seat them</button>`);
   };
   const cbItem = (c) => `<li><div><strong>${esc(opName(c.op))}</strong> ${where(c.op)}<div class="small">${esc(c.area)}</div><div class="f2" style="margin-top:6px"><div><div class="small">Last month</div>${esc(c.before)}</div><div><div class="small">This month</div>${esc(c.after)}</div></div><div class="row">${c.win ? '<span class="ok">Winner</span>' : `<button class="pri" data-act="cb-win" data-id="${esc(c.id)}">Pick as winner</button>`}${delBtn("cb|" + c.id, "Remove")}</div></div></li>`;
   const card = (title, list, render, empty) => `<div class="card"><h3>${title} <span class="small">(${list.length})</span></h3>${list.length ? `<ul class="list">${list.map(render).join("")}</ul>` : `<p class="small">${empty}</p>`}</div>`;
@@ -1117,10 +1109,9 @@ function showPop(p) {
   const btn = w.querySelector("button");
   if (btn) btn.focus();
 }
-const progLabel = (p) => p === "chair" ? "The Boss's Chair" : p === "cb" ? "Most Improved Operator" : "Operator of the Month";
+const progLabel = (p) => p === "cb" ? "Most Improved Operator" : "Operator of the Month";
 const POPS = {
   nominate: (d, g) => ({ t: "Nomination submitted", m: `Thanks for recognizing ${opName(g("op"))}! Your nomination for ${progLabel(g("prog"))} is in and posted to Kudos.`, s: "The program lead will review it before winners are picked." }),
-  "chair-session": () => ({ t: "Session notes saved", m: "The decision and explanation are saved to the chair history.", s: "Be sure to share the decision with the operator in person too." }),
   scen: (d, g) => ({ t: "Question scheduled", m: `"${g("title")}" goes live ${fmtRel(etMonday530(g("release")))}.`, s: "It stays hidden from operators until then." }),
   op: (d, g) => ({ t: "Operator added", m: `${g("name")} is on the roster and can now be nominated and answer the Skill Challenge.` }),
   settings: () => ({ t: "Settings saved", m: "Zones, shifts, point values and the nomination deadline are updated.", s: "Standings recalculate automatically." }),
@@ -1139,8 +1130,8 @@ function viewLocked(what) {  return `<section><h2>Supervisors only</h2><p class=
 }
 function viewNominate() {
   if (!supOk()) return viewLocked();
-  const progName = { oom: "Operator of the Month", chair: "The Boss's Chair" };
-  const mine = S.noms.filter((x) => x.month === M && x.prog !== "chair").slice().reverse();
+  const progName = { oom: "Operator of the Month" };
+  const mine = S.noms.filter((x) => x.month === M && x.prog === "oom").slice().reverse();
   const cbs = S.cb.filter((c) => c.month === M);
   return `<section><h2>Nominate an operator · ${esc(mLabel(M))}</h2>${deadlineBanner()}<p class="lead">Recognize an operator who earned it. Your nomination goes straight to the program you pick, and management makes the final call.</p>${noRoster()}
   <div class="two"><div class="card"><form data-form="nominate">
@@ -1179,37 +1170,6 @@ function viewMonth() {
   <div class="grid">${cards.join("")}</div></section><section><div class="card how"><h3>How it works</h3><ol class="steps"><li><strong>Supervisors nominate.</strong> All month long, supervisors recognize operators who stand out for safety, professionalism, teamwork and going above and beyond.</li><li><strong>One winner per zone and shift.</strong> The program lead reviews every nomination and picks an Operator of the Month for each zone and shift.</li><li><strong>Winners get celebrated.</strong> Their name goes up right here with a congratulations message, plus a certificate, points in the standings and a permanent spot on the Wall of Fame.</li></ol></div></section>`;
 }
 
-function viewChair() {
-  const last = S.chair.find((x) => x.month === shift(M, -1));
-  const cur = S.chair.find((x) => x.month === M);
-  let main;
-  if (cur && !isAdmin()) {
-    main = `<div class="card win"><div class="tag">In the chair · ${esc(mLabel(M))}</div><div class="name">${esc(opName(cur.op))}</div><div class="row" style="margin-top:0;margin-bottom:8px">${certBtn("The Boss's Chair", opName(cur.op), "", M)}</div>
-    ${cur.problem ? `<div class="small" style="margin-top:10px">The problem</div><div>${esc(cur.problem)}</div>` : ""}
-    ${cur.solution ? `<div class="small" style="margin-top:10px">Proposed solution</div><div>${esc(cur.solution)}</div>` : ""}
-    <div class="small" style="margin-top:10px">Management decision</div><div><strong>${esc(cur.decision || "Pending")}</strong></div>
-    ${cur.explain ? `<div class="small" style="margin-top:10px">Explanation</div><div>${esc(cur.explain)}</div>` : ""}</div>`;
-  } else if (cur) {
-    main = `<div class="card win"><div class="tag">In the chair · ${esc(mLabel(M))}</div><div class="name">${esc(opName(cur.op))}</div><div class="row" style="margin-top:0;margin-bottom:8px">${certBtn("The Boss's Chair", opName(cur.op), "", M)}</div>
-    <form data-form="chair-session" data-id="${esc(cur.id)}"><label>The problem<textarea name="problem">${esc(cur.problem)}</textarea></label>
-    <label>Their proposed solution<textarea name="solution">${esc(cur.solution)}</textarea></label>
-    <div class="f2"><label>Management decision<select name="decision">${["Pending", "Approved", "Trial", "Not approved"].map((d) => `<option${cur.decision === d ? " selected" : ""}>${d}</option>`).join("")}</select></label></div>
-    <label>Explanation given to the operator<textarea name="explain" placeholder="Why it was approved, trialed, or not. Every idea gets a direct answer.">${esc(cur.explain)}</textarea></label>
-    <div class="row"><button class="pri">Save session notes</button>${delBtn("chair|" + cur.id, "Change operator")}</div></form></div>`;
-  } else {
-    const counts = {};
-    S.noms.filter((x) => x.prog === "chair" && x.month === M).forEach((x) => { (counts[x.op] = counts[x.op] || []).push(x); });
-    const ranked = Object.entries(counts).sort((a, b) => b[1].length - a[1].length);
-    main = `<div class="card"><div class="tag">${esc(mLabel(M))}</div><div class="name" style="color:var(--mute)">Chair is open</div>
-    ${last ? `<p class="small">Last month: <strong>${esc(opName(last.op))}</strong>. They can't take the chair two months in a row.</p>` : ""}
-    ${ranked.length ? `<ul class="list">${ranked.map(([id, list]) => { const blocked = last && last.op === id; return `<li><div><strong>${esc(opName(id))}</strong> <span class="small">${list.length} nomination${list.length > 1 ? "s" : ""}</span>${list.map((x) => `<div class="small">“${esc(x.reason)}” · ${esc(x.by)}</div>`).join("")}${blocked ? '<div class="warn">Not eligible: held the chair last month</div>' : ""}</div>${blocked || !isAdmin() ? "" : `<button class="pri" data-act="pick-chair" data-op="${esc(id)}">Seat them</button>`}</li>`; }).join("")}</ul>` : '<p class="small">No nominations yet this month.</p>'}
-    ${isAdmin() ? `<div class="row"><select data-role="pick" aria-label="Pick from roster" style="flex:1 1 180px">${opOptions("", (o) => !last || o.id !== last.op)}</select><button data-act="pick-chair">Seat from roster</button></div>` : ""}</div>`;
-  }
-  const hist = S.chair.slice().sort((a, b) => b.month.localeCompare(a.month));
-  return `<section><h2>The Boss's Chair</h2><p class="lead">Each month one operator brings a problem and a proposed fix straight to management, and always gets a direct answer. Earned through attendance, professionalism, safety, teamwork, going above and beyond, attitude, and improving IMAP. Supervisor nominations count. Nobody sits twice in a row.</p>${noRoster()}
-  <div class="two"><div>${main}</div><div class="card"><h3>Nominations</h3><p class="small">Supervisors nominate for the chair on the <a href="/supervisor.html#nominate">Nominate</a> tab in the Supervisor Panel. The operator with the most nominations rises to the top here.</p></div></div></section>
-  <section><h3>Chair history</h3>${hist.length ? `<div class="scroll"><table><thead><tr><th>Month</th><th>Operator</th><th>Problem</th><th>Decision</th><th>Explanation</th></tr></thead><tbody>${hist.map((h) => `<tr><td style="white-space:nowrap">${esc(mLabel(h.month))}</td><td>${esc(opName(h.op))}</td><td>${esc(h.problem)}</td><td><strong>${esc(h.decision || "Pending")}</strong></td><td>${esc(h.explain)}</td></tr>`).join("")}</tbody></table></div>` : '<p class="small">No sessions yet.</p>'}</section>`;
-}
 
 const ET = "America/New_York";
 const fmtRel = (iso) => new Date(iso).toLocaleString("en-US", { timeZone: ET, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -1442,14 +1402,14 @@ function viewComeback() {
 
 function standings(year) {
   const P = S.settings.points, m = {};
-  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r[k]++; r.total += n; };
+  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r[k]++; r.total += n; };
   S.oom.filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "oom", P.oom));
   S.scen.filter((x) => x.month.startsWith(year)).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => add(r.op, "skill", P.skill)));
   S.cb.filter((x) => x.win && x.month.startsWith(year)).forEach((x) => add(x.op, "comeback", P.comeback));
   S.noms.filter((x) => (x.month || "").startsWith(year)).forEach((x) => add(x.op, "nom", P.nom));
   S.ops.forEach((o) => attMonths(year).forEach((m) => { if (attSt(o.id, m) === "clean") add(o.id, "att", P.att || 0); }));
   (S.dq || []).filter((x) => x.correct && x.day.startsWith(year)).forEach((x) => add(x.op, "daily", P.daily ?? 5));
-  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, chair: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
+  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 function viewRanks() {
@@ -1622,7 +1582,7 @@ function render() {
   else if (needsProfile() || editingProfile) body = viewProfile();
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
-  else body = t === "nominate" ? viewNominate() : t === "chair" ? viewChair() : t === "ranks" ? viewRanks() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
+  else body = t === "nominate" ? viewNominate() : t === "ranks" ? viewRanks() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
   root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
@@ -1659,8 +1619,8 @@ root.addEventListener("click", (e) => {
   if (!S) return;
   if (a === "admin") { showAdmin = !showAdmin; return render(); }
   if (a === "admin-lock") { adminHash = ""; try { sessionStorage.removeItem("imap-admin"); } catch (_) {} return render(); }
-  if (["pick-oom", "announce", "pick-chair", "shout", "cb-win"].includes(a) && !isAdmin()) return;
-  if (a === "del" && /^(oom|chair|resp|cb|scen)\|/.test(key || "") && !isAdmin()) return;
+  if (["pick-oom", "announce", "shout", "cb-win"].includes(a) && !isAdmin()) return;
+  if (a === "del" && /^(oom|resp|cb|scen)\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^op\|/.test(key || "") && !supOk()) return;
   if (a === "del" && /^sup\|/.test(key || "") && !isAdmin()) return;
   if (a === "del" && /^msg\|/.test(key || "") && !isAdmin()) return;
@@ -1687,7 +1647,6 @@ root.addEventListener("click", (e) => {
     return save(async () => {
       if (kind === "op") { await removeItem(C.ops, id); S.ops = S.ops.filter((o) => o.id !== id); }
       else if (kind === "oom") { await removeItem(C.oom, id); S.oom = S.oom.filter((x) => x.id !== id); }
-      else if (kind === "chair") { await removeItem(C.chair, id); S.chair = S.chair.filter((x) => x.id !== id); }
       else if (kind === "scen") {
         const s = S.scen.find((x) => x.id === id);
         for (const r of (s ? s.resp : [])) await removeItem(C.resp, r.id);
@@ -1722,16 +1681,6 @@ root.addEventListener("click", (e) => {
     const on = b.dataset.on === "1";
     const by = on ? (b.parentNode.querySelector("[data-role=by]")?.value || "") : "";
     return save(async () => { await patchItemFields(C.oom, w.id, { announced: on, announcedBy: by }); w.announced = on; w.by = by; });
-  }
-  if (a === "pick-chair") {
-    const id = b.dataset.op || b.parentNode.querySelector("[data-role=pick]")?.value;
-    if (!id) return;
-    const last = S.chair.find((x) => x.month === shift(M, -1));
-    if (last && last.op === id) return;
-    return save(async () => {
-      const it = await insertItem(C.chair, { month: M, operatorId: id, problem: "", solution: "", decision: "Pending", explanation: "" });
-      S.chair.push({ id: it._id, month: M, op: id, problem: "", solution: "", decision: "Pending", explain: "" });
-    }, "Seated");
   }
   if (a === "shout") {
     const on = b.dataset.on === "1";
@@ -1819,7 +1768,7 @@ root.addEventListener("submit", (e) => {
     if (!isAdmin()) return;
     const P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily }); S.settings.points = P; }, "Point values saved");
+    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily }); S.settings.points = P; }, "Point values saved");
   }
   if (kind === "sched") {
     if (!isAdmin()) return;
@@ -1938,14 +1887,7 @@ root.addEventListener("submit", (e) => {
     }
     if (!g("reason")) { setStatus("Add why they deserve it"); return; }
     const row = { program: prog, month: M, operatorId: g("op"), nominatedBy: g("by"), reason: g("reason"), criteria: d.getAll("crit").join(" | ") };
-    return save(async () => { row.kudoId = await postKudo(row.nominatedBy, opName(row.operatorId), `Nominated for ${prog === "chair" ? "The Boss's Chair" : "Operator of the Month"}: "${row.reason}"`); const it = await insertItem(C.noms, row); S.noms.push({ id: it._id, kudo: row.kudoId, prog, month: M, op: row.operatorId, by: row.nominatedBy, reason: row.reason, crit: d.getAll("crit") }); const pn = prog === "chair" ? "The Boss's Chair" : "Operator of the Month"; await notify([personKey("op", op(row.operatorId))], { kind: "nomination", title: `You were nominated for ${pn}!`, body: row.reason, link: "/index.html#kudos" }); await notify(adminKeys(), { kind: "nomination", title: `New ${pn} nomination: ${opName(row.operatorId)}`, body: `From ${row.nominatedBy || "a supervisor"}: ${row.reason}`, link: "/admin.html#noms" }); }, "Nomination submitted and posted to Kudos");
-  }
-  if (kind === "chair-session") {
-    if (!isAdmin()) return;
-    const c = S.chair.find((x) => x.id === f.dataset.id);
-    if (!c) return;
-    const row = { problem: g("problem"), solution: g("solution"), decision: g("decision"), explanation: g("explain") };
-    return save(async () => { await patchItemFields(C.chair, c.id, row); Object.assign(c, { problem: row.problem, solution: row.solution, decision: row.decision, explain: row.explanation }); }, "Session notes saved");
+    return save(async () => { row.kudoId = await postKudo(row.nominatedBy, opName(row.operatorId), `Nominated for Operator of the Month: "${row.reason}"`); const it = await insertItem(C.noms, row); S.noms.push({ id: it._id, kudo: row.kudoId, prog, month: M, op: row.operatorId, by: row.nominatedBy, reason: row.reason, crit: d.getAll("crit") }); const pn = "Operator of the Month"; await notify([personKey("op", op(row.operatorId))], { kind: "nomination", title: `You were nominated for ${pn}!`, body: row.reason, link: "/index.html#kudos" }); await notify(adminKeys(), { kind: "nomination", title: `New ${pn} nomination: ${opName(row.operatorId)}`, body: `From ${row.nominatedBy || "a supervisor"}: ${row.reason}`, link: "/admin.html#noms" }); }, "Nomination submitted and posted to Kudos");
   }
   if (kind === "scen") {
     if (!isAdmin()) return;
@@ -2102,7 +2044,7 @@ root.addEventListener("submit", (e) => {
   if (kind === "settings") {
     const z = splitList(g("zones")), s = splitList(g("shifts")), P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsChair: P.chair, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
+    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
     return save(async () => {
       if (S.settings.id) await patchItemFields(C.set, S.settings.id, row);
       else { const it = await insertItem(C.set, row); S.settings.id = it._id; }
