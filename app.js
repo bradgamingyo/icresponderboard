@@ -629,21 +629,22 @@ async function wuLoad() {
   if (tab() === "writeups") render();
 }
 const wuStatus = (r) => r.level !== "Terminated" ? "" : r.status === "Pending" ? ' <span class="wu-tag wu-pend">Waiting for admin approval</span>' : r.status === "Approved" ? ` <span class="small">· Approved by ${esc(r.decidedBy)}</span>` : r.status === "Denied" ? ` <span class="wu-tag wu-den">Denied</span> <span class="small">by ${esc(r.decidedBy)}${r.note ? ": " + esc(r.note) : ""}</span>` : "";
-let wuAsk = null; // { kind: "approve" | "deny", r }
+let wuAsk = null; // { kind: "approve" | "deny" | "undo", r }
+const wuUndoBtn = (r) => r.level === "Terminated" || !(isAdmin() || (ME && r.byEmail === ME.email)) ? "" : ` <button class="ghost wu-undo" data-wu="ask-undo" data-id="${esc(r.id)}">Undo</button>`;
 const wuCls = (lvl) => (WU_LEVELS.find(([l]) => l === lvl) || ["", "wu-1"])[1];
 const wuDate = (d) => d ? new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : "";
 function wuHistoryFor(opId) {
   const rows = (WU.rows || []).filter((r) => r.op === opId).sort((a, b) => String(b.date + b.at).localeCompare(String(a.date + a.at)));
   if (!opId) return '<p class="small">Pick an operator to see their past write-ups.</p>';
   if (!rows.length) return '<p class="small">No write-ups on file for this operator.</p>';
-  return `<p class="small"><strong>${rows.length} on file.</strong></p><ul class="list">${rows.map((r) => `<li><div><span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span>${wuStatus(r)} <span class="small">${esc(wuDate(r.date))} · by ${esc(r.by)}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>`;
+  return `<p class="small"><strong>${rows.length} on file.</strong></p><ul class="list">${rows.map((r) => `<li><div><span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span>${wuStatus(r)} <span class="small">${esc(wuDate(r.date))} · by ${esc(r.by)}</span>${wuUndoBtn(r)}<div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>`;
 }
 function viewWriteups() {
   if (!supOk()) return viewLocked();
   if (WU.rows === null && !WU.loading) setTimeout(wuLoad, 0);
   const today = etDay();
   const rows = (WU.rows || []).filter((r) => crewOk({ zone: r.zone, shift: r.shift })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  const list = WU.rows === null ? '<p class="small">Loading write-ups…</p>' : rows.length ? `<ul class="list">${rows.map((r) => `<li><div><strong>${esc(r.name)}</strong> <span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span>${wuStatus(r)}<div class="small">${esc(r.zone)} · ${esc(r.shift)} · ${esc(wuDate(r.date))} · by ${esc(r.by)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>` : '<p class="small">No write-ups on file.</p>';
+  const list = WU.rows === null ? '<p class="small">Loading write-ups…</p>' : rows.length ? `<ul class="list">${rows.map((r) => `<li><div><strong>${esc(r.name)}</strong> <span class="wu-tag ${wuCls(r.level)}">${esc(r.level)}</span>${wuStatus(r)}<div class="small">${esc(r.zone)} · ${esc(r.shift)} · ${esc(wuDate(r.date))} · by ${esc(r.by)}${wuUndoBtn(r)}</div><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div></div></li>`).join("")}</ul>` : '<p class="small">No write-ups on file.</p>';
   const pend = (WU.rows || []).filter((r) => r.level === "Terminated" && r.status === "Pending");
   const approvals = !isAdmin() || !pend.length ? "" : `<div class="card wu-approve"><h3>⚠️ Termination requests waiting for your approval (${pend.length})</h3><ul class="list">${pend.map((r) => `<li><div><strong>${esc(r.name)}</strong> <span class="small">${esc(r.zone)} · ${esc(r.shift)} · requested by ${esc(r.by)} · ${esc(wuDate(r.date))}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(r.reason)}</div><div class="row"><button class="danger" data-wu="ask-approve" data-id="${esc(r.id)}">Approve termination</button><button data-wu="ask-deny" data-id="${esc(r.id)}">Deny</button></div></div></li>`).join("")}</ul></div>`;
   return `<section><h2>Write-ups</h2>${approvals}<p class="lead">Document a verbal warning, written warning, write-up or termination. Only supervisors and admins can see these records. Operators never see them on the board.</p>${WU.err ? `<p class="note">${esc(WU.err)}</p>` : ""}${noRoster()}
@@ -664,7 +665,9 @@ function wuModal() {
   if (wuAsk) {
     const r = wuAsk.r, nm = esc(r.name);
     w.hidden = false;
-    w.innerHTML = wuAsk.kind === "approve"
+    w.innerHTML = wuAsk.kind === "undo"
+      ? `<div class="notice" role="alertdialog" aria-modal="true" aria-labelledby="wu-h"><div class="notice-badge">↩️</div><h3 id="wu-h">Undo this ${esc(r.level.toLowerCase())}?</h3><p>The ${esc(r.level.toLowerCase())} for <strong>${nm}</strong> from ${esc(wuDate(r.date))} will be removed from their record.</p><div class="row" style="justify-content:center"><button data-wu="cancel">Keep it</button><button class="pri" data-wu="undo">Undo it</button></div></div>`
+      : wuAsk.kind === "approve"
       ? `<div class="notice wu-warn" role="alertdialog" aria-modal="true" aria-labelledby="wu-h"><div class="notice-badge">⛔</div><h3 id="wu-h">Approve termination?</h3><p>Approving permanently removes <strong>${nm}</strong> from the IMAP Board: their roster spot, standings, sign-in and phone alerts. This cannot be undone.</p><p class="small">Requested by ${esc(r.by)}.</p><div class="row" style="justify-content:center"><button data-wu="cancel">Cancel</button><button class="danger" data-wu="approve">Approve and remove</button></div></div>`
       : `<div class="notice wu-warn" role="dialog" aria-modal="true" aria-labelledby="wu-h"><div class="notice-badge">✋</div><h3 id="wu-h">Deny termination of ${nm}?</h3><p class="small">${nm} stays on the board. ${esc(r.by)} will be notified.</p><label class="small" style="text-align:left">Note for the supervisor (optional)<input id="wu-note" autocomplete="off"></label><div class="row" style="justify-content:center"><button data-wu="cancel">Cancel</button><button class="pri" data-wu="deny">Deny request</button></div></div>`;
     return;
@@ -683,7 +686,14 @@ document.addEventListener("click", async (e) => {
   if (!b) return;
   const a = b.dataset.wu;
   if (a === "cancel") { wuStep = 0; wuDraft = null; wuAsk = null; wuModal(); return; }
-  if (a === "ask-approve" || a === "ask-deny") { const r = (WU.rows || []).find((x) => x.id === b.dataset.id); if (r) { wuAsk = { kind: a === "ask-approve" ? "approve" : "deny", r }; wuModal(); } return; }
+  if (a === "ask-approve" || a === "ask-deny" || a === "ask-undo") { const r = (WU.rows || []).find((x) => x.id === b.dataset.id); if (r) { wuAsk = { kind: a.slice(4), r }; wuModal(); } return; }
+  if (a === "undo" && wuAsk) {
+    const r = wuAsk.r; wuAsk = null; wuModal();
+    setStatus("Removing…");
+    try { await wuCall({ action: "undo", id: r.id }); WU.rows = (WU.rows || []).filter((x) => x.id !== r.id); setStatus(r.level + " for " + r.name + " was undone"); const sel = document.querySelector('[data-role="wu-op"]'); const h = document.getElementById("wu-hist-body"); render(); const sel2 = document.querySelector('[data-role="wu-op"]'); if (sel && sel2) { sel2.value = sel.value; const h2 = document.getElementById("wu-hist-body"); if (h2) h2.innerHTML = wuHistoryFor(sel.value); } }
+    catch (err) { setStatus(err.message); }
+    return;
+  }
   if ((a === "approve" || a === "deny") && wuAsk) {
     const r = wuAsk.r, note = (document.getElementById("wu-note") || {}).value || "";
     wuAsk = null; wuModal();

@@ -218,7 +218,15 @@ async function writeups(req, env) {
     const b = await req.json().catch(() => ({}));
     if (b.action === "list") {
       const rows = await queryAll(env, "WriteUps", {});
-      return out({ role, rows: rows.map((r) => ({ id: r.id, op: r.operatorId, name: r.operatorName, zone: r.zone, shift: r.shift, level: r.level, date: r.incidentDate, reason: r.reason, by: r.issuedBy, at: r.createdAt, status: r.status || "", decidedBy: r.decidedBy || "", decidedAt: r.decidedAt || "", note: r.decisionNote || "" })) });
+      return out({ role, rows: rows.map((r) => ({ id: r.id, op: r.operatorId, name: r.operatorName, zone: r.zone, shift: r.shift, level: r.level, date: r.incidentDate, reason: r.reason, by: r.issuedBy, byEmail: r.issuedByEmail || "", at: r.createdAt, status: r.status || "", decidedBy: r.decidedBy || "", decidedAt: r.decidedAt || "", note: r.decisionNote || "" })) });
+    }
+    if (b.action === "undo") {
+      const rec = (await query(env, "WriteUps", { _id: { $eq: String(b.id || "") } }, 1))[0];
+      if (!rec) return out({ error: "That write-up was already removed." }, 404);
+      if (rec.level === "Terminated") return out({ error: "Terminations can't be undone here." }, 403);
+      if (role !== "admin" && String(rec.issuedByEmail || "") !== email) return out({ error: "Only the supervisor who wrote it or an admin can undo a write-up." }, 403);
+      await wix(env, "/wix-data/v2/items/" + rec.id + "?dataCollectionId=WriteUps", null, "DELETE");
+      return out({ ok: true });
     }
     if (b.action === "approve" || b.action === "deny") {
       if (role !== "admin") return out({ error: "Only an admin can approve or deny a termination." }, 403);

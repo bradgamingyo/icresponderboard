@@ -391,3 +391,4 @@ button.danger:disabled{opacity:.45;cursor:not-allowed}
 .wu-pend{background:#fff1c2;color:#7a5600;border-color:#e8c45a}
 .wu-den{background:#eceff3;color:#4f5f72;border-color:#c5ced8}
 .wu-approve{border:2px solid #c81e1e;margin-bottom:16px}
+.wu-undo{min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px;vertical-align:middle}
