@@ -1664,10 +1664,11 @@ function homeWeek() {
 }
 const HOME_SPECIAL = {
   "dhahne@incidentclear.com": {
-    title: "David, this one is for you.",
+    title: "David, thanks for testing the board.",
     body: [
-      "Welcome to the IMAP Recognition Board. As Project Manager, your leadership sets the tone for this entire team, and this board was built to put that leadership into action: one place where every operator's hard work gets seen, celebrated and rewarded.",
-      "Your name is on every certificate and every weekly message, because recognition means the most when it comes from the person leading the team. Thank you for supporting this program, for believing in the people behind it, and for everything you do to keep this team strong and safe."
+      "You're getting a first look at the IMAP Recognition Board before it goes live. Please click through every tab, try things out and see what the team will see. Your approval is what gets this launched.",
+      "Once you've had a look, you can decide how you'd like it run: lead the program yourself, or let me take the lead and keep you in the loop. Either way works. Right now the certificates and weekly messages are set up in your name, and that can be changed to fit whatever you decide.",
+      "Thank you for taking the time to review it and for everything you do to keep this team strong and safe."
     ]
   },
   "drichards@incidentclear.com": {
