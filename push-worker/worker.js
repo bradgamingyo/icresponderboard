@@ -1,6 +1,8 @@
 // IMAP Board phone alerts (Cloudflare Worker)
 // Every minute it looks for new board notifications and private messages in Wix,
 // and sends a phone push to everyone who turned on phone alerts.
+// It also sends the morning Daily Question reminder and crowns last month's
+// Daily Question Champion on the 1st of each month.
 //
 // Settings it needs (Cloudflare > Worker > Settings > Variables and Secrets):
 //   WIX_API_KEY        (Secret)  Wix API key with Wix Data permissions
@@ -49,8 +51,83 @@ function removeSub(env, id) {
   return wix(env, "/wix-data/v2/items/" + id + "?dataCollectionId=PushSubscriptions", null, "DELETE").catch(() => {});
 }
 
+/* ---------- daily question jobs ---------- */
+const REMIND_HOUR = 7;            // 7 AM Eastern
+const CONTEST_START = "2026-12";  // first month with a Daily Question contest
+async function queryAll(env, coll, filter) {
+  const out = [];
+  for (let offset = 0; offset < 50000; offset += 1000) {
+    const j = await wix(env, "/wix-data/v2/items/query", { dataCollectionId: coll, query: { filter, paging: { limit: 1000, offset } } });
+    const items = (j.dataItems || []).map((x) => ({ id: x.id, ...x.data }));
+    out.push(...items);
+    if (items.length < 1000) break;
+  }
+  return out;
+}
+async function insertMany(env, coll, rows) {
+  for (let i = 0; i < rows.length; i += 500) {
+    await wix(env, "/wix-data/v2/bulk/items/insert", { dataCollectionId: coll, dataItems: rows.slice(i, i + 500).map((data) => ({ data })) });
+  }
+}
+function etNow() {
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hour12: false }).formatToParts(new Date());
+  const p = Object.fromEntries(parts.map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour) % 24 };
+}
+const opKeys = (o) => [o.email ? "email:" + String(o.email).trim().toLowerCase() : "", "op:" + o.id].filter(Boolean);
+const monthLabel = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }); };
+
+async function dailyReminder(env, et) {
+  if (et.hour < REMIND_HOUR || et.hour >= 21) return "not time";
+  const batch = "dq-" + et.day;
+  if ((await query(env, "Notifications", { batch: { $eq: batch } }, 1)).length) return "already sent";
+  const [ops, answers, subs] = await Promise.all([
+    queryAll(env, "Operators", {}),
+    queryAll(env, "DailyQuiz", { day: { $eq: et.day } }),
+    queryAll(env, "PushSubscriptions", {}),
+  ]);
+  const answered = new Set(answers.map((a) => a.operatorId));
+  const subKeys = " " + subs.map((s) => s.keys || "").join(" ") + " ";
+  const now = new Date().toISOString();
+  const rows = [];
+  ops.filter((o) => !answered.has(o.id)).forEach((o) => {
+    const to = opKeys(o).find((k) => subKeys.includes(" " + k + " "));
+    if (to) rows.push({ to, kind: "daily", batch, title: "❓ Today's Daily Question is up", body: "Answer it before midnight to earn points and keep your streak going.", link: "/index.html#daily", from: "IMAP Board", createdAt: now, read: false });
+  });
+  rows.push({ to: "system", kind: "marker", batch, title: "Daily Question reminder sent", body: `${rows.length} reminders`, createdAt: now, read: true, pushed: true });
+  await insertMany(env, "Notifications", rows);
+  return `sent ${rows.length - 1}`;
+}
+
+async function crownChampion(env, et) {
+  const [y, m] = et.day.split("-").map(Number);
+  const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+  if (prev < CONTEST_START) return "no contest yet";
+  if ((await query(env, "DailyChampions", { month: { $eq: prev } }, 1)).length) return "already crowned";
+  const [answers, ops] = await Promise.all([queryAll(env, "DailyQuiz", { day: { $startsWith: prev + "-" } }), queryAll(env, "Operators", {})]);
+  const right = {}, tried = {};
+  answers.forEach((a) => { tried[a.operatorId] = (tried[a.operatorId] || 0) + 1; if (a.correct === true) right[a.operatorId] = (right[a.operatorId] || 0) + 1; });
+  const byId = new Map(ops.map((o) => [o.id, o]));
+  const top = Math.max(0, ...Object.entries(right).filter(([id]) => byId.has(id)).map(([, n]) => n));
+  const winners = top > 0 ? Object.keys(right).filter((id) => right[id] === top && byId.has(id)) : [];
+  const now = new Date().toISOString(), label = monthLabel(prev);
+  const rows = winners.length ? winners.map((id) => ({ month: prev, operatorId: id, name: byId.get(id).name || "", correct: top, answered: tried[id] || 0, createdAt: now }))
+    : [{ month: prev, operatorId: "", name: "", correct: 0, answered: 0, createdAt: now }];
+  await insertMany(env, "DailyChampions", rows);
+  if (!winners.length) return "no winner";
+  const notes = winners.map((id) => ({ to: opKeys(byId.get(id))[0], kind: "announce", batch: "dqchamp-" + prev, title: `🏆 You're the ${label} Daily Question Champion!`, body: `You got ${top} Daily Questions right, the most on the team. Your certificate is on the Daily Question tab.`, link: "/index.html#daily", from: "IMAP Board", createdAt: now, read: false }));
+  await insertMany(env, "Notifications", notes);
+  const names = winners.map((id) => byId.get(id).name || "an operator");
+  const who = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1] : names[0];
+  await insertMany(env, "CompanyChat", [{ fromKey: "system:board", author: "IMAP Board", message: `🏆 Congratulations to ${who}, the ${label} Daily Question Champion${names.length > 1 ? "s" : ""} with ${top} correct answers! A new contest starts today.`, sentAt: now }]);
+  return "crowned " + names.join(", ");
+}
+
 /* ---------- main ---------- */
 async function run(env) {
+  const et = etNow();
+  const jobs0 = await Promise.allSettled([dailyReminder(env, et), crownChampion(env, et)]);
+  const daily = jobs0.map((r) => r.status === "fulfilled" ? r.value : "error: " + (r.reason && r.reason.message || r.reason));
   const since = new Date(Date.now() - WINDOW_MIN * 60000).toISOString();
   const [notifs, dms, subs] = await Promise.all([
     query(env, "Notifications", { createdAt: { $gt: since } }).then((l) => l.filter((x) => x.pushed !== true)),
@@ -76,7 +153,7 @@ async function run(env) {
     }
     await markPushed(env, job.coll, job.id).catch(() => {});
   }
-  return { checked: jobs.length, devices: devices.length, sent, removedDevices: gone };
+  return { daily, checked: jobs.length, devices: devices.length, sent, removedDevices: gone };
 }
 
 /* ---------- Web Push (RFC 8291 + VAPID) ---------- */

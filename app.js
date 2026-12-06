@@ -6,13 +6,13 @@ import { startLogin, currentUser, signOut, signInWithPassword, registerMember, v
 const C = {
   ops: "Operators", noms: "Nominations", oom: "OperatorOfMonth",
   scen: "SkillScenarios", resp: "SkillResponses", cb: "Comebacks", set: "BoardSettings",
-  sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts", att: "Attendance"
+  sup: "Supervisors", chat: "SupervisorChat", sug: "Suggestions", kudo: "Kudos", adj: "PointAdjustments", acct: "Accounts", att: "Attendance", dqc: "DailyChampions"
 };
 const CRIT = ["Attendance and dependability", "Professionalism", "Safety practices", "Teamwork", "Going above and beyond", "Positive attitude", "Contributions to improving IMAP"];
 const MODE = ["sup", "admin"].includes(document.body.dataset.mode) ? document.body.dataset.mode : "main";
 const TABS = MODE === "admin" ? [["noms", "Nominations"], ["month", "Operator of the Month"], ["comeback", "Most Improved"], ["judge", "Skill shout-outs"], ["kudos", "Kudos"], ["sugadmin", "Suggestions"], ["alerts", "Send alert"], ["points", "Points"], ["sups", "Supervisors"], ["accounts", "Accounts"], ["schedule", "Schedule"], ["passcodes", "Access"]] : MODE === "sup" ? [["nominate", "Nominate"], ["judge", "Skill judging"], ["suggest", "Suggestions inbox"], ["chat", "Supervisor Chat"], ["attendance", "Attendance"], ["standings", "Standings & Roster"]] : [["month", "Operator of the Month"], ["skills", "Skill Challenge"], ["daily", "Daily Question"], ["ranks", "Standings"], ["comeback", "Most Improved Operator"], ["attendance", "Attendance"], ["fame", "Wall of Fame"], ["kudos", "Kudos"], ["teamchat", "Company Chat"], ["suggest", "Suggestions"], ["roster", "Roster"], ["schedule", "Schedule"]];
 const MONTH_TABS = new Set(["month", "comeback", "skills", "judge", "nominate", "noms", "attendance", "standings", "points"]);
-const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5 } };
+const DEFAULT_SETTINGS = { id: null, deadline: 25, codeHash: "", adminHash: "", zones: ["Triad", "Metro", "Greensboro"], shifts: ["Day", "Night"], points: { oom: 10, skill: 5, comeback: 5, nom: 1, att: 1, daily: 5, dqchamp: 10 } };
 
 let S = null, loadError = "", status = "", busy = false, confirmKey = null, openScript = null;
 let supHash = "";
@@ -150,12 +150,13 @@ async function all(id) {
 }
 async function load() {
   try {
-    const [ops, noms, oom, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att] = await Promise.all(Object.values(C).map(all));
+    const [ops, noms, oom, scen, resp, cb, set, sups, chat, sug, kudos, adj, acct, att, dqc] = await Promise.all(Object.values(C).map(all));
     const st = set[0];
     S = {
-      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "", bio: r.bio || "" })),
+      ops: ops.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", unit: String(r.unit ?? ""), email: String(r.email || "").trim().toLowerCase(), first: r.firstName || "", last: r.lastName || "", phone: r.phone || "", bio: r.bio || "", dqBest: Number(r.dqBest) || 0 })),
       sups: sups.map((r) => ({ id: r._id, name: r.name || "", zone: r.zone || "", shift: r.shift || "", title: r.title || "", phone: r.phone || "", email: String(r.email || "").trim().toLowerCase() })).sort((a, b) => a.name.localeCompare(b.name)),
       chat: chatRows(chat),
+      dqc: dqc.filter((r) => r.operatorId).map((r) => ({ id: r._id, month: r.month || "", op: r.operatorId, correct: Number(r.correct) || 0, answered: Number(r.answered) || 0 })),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
       acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged })),
       adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
@@ -174,14 +175,14 @@ async function load() {
         adminHash: st.adminCodeHash || "",
         schedUrl: st.scheduleUrl || "",
         adminEmails: st.adminEmails || "",
-        points: { oom: st.pointsOom ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5 }
+        points: { oom: st.pointsOom ?? 10, skill: st.pointsSkill ?? 5, comeback: st.pointsComeback ?? 5, nom: st.pointsNomination ?? 1, att: st.pointsAttendance ?? 1, daily: st.pointsDaily ?? 5, dqchamp: st.pointsDqChamp ?? 10 }
       } : structuredClone(DEFAULT_SETTINGS)
     };
     for (const r of resp) {
       const s = S.scen.find((x) => x.id === r.scenarioId);
       if (s) s.resp.push({ id: r._id, op: r.operatorId, text: r.response || "", score: typeof r.score === "number" ? r.score : null, shout: !!r.shoutOut, judge: r.judgedBy || "", diagram: r.diagram || "", at: r.submittedAt || "", kudo: r.kudoId || "" });
     }
-    try { S.dq = await loadDQ(etDay().slice(0, 4)); } catch (_) { S.dq = []; }
+    try { S.dq = await loadDQ(dqFrom()); } catch (_) { S.dq = []; }
     loadError = "";
     if (AUTH === "ok" && ME && !acctTracked) { acctTracked = true; trackAccount(); }
     if (notifSeen === null) setTimeout(pollNotifs, 0);
@@ -344,7 +345,7 @@ function deadlineBanner() {
   return `<p class="note deadline">Nominations for ${esc(mLabel(M))} close <strong>${esc(label)}</strong>${days <= 1 ? ". Today is the last day!" : `. ${days} days left.`}</p>`;
 }
 function viewFame() {
-  const months = [...new Set([...S.oom.map((x) => x.month), ...S.cb.filter((c) => c.win).map((c) => c.month), ...S.scen.filter((s) => s.resp.some((r) => r.shout)).map((s) => s.month), ...attMilestones().map((x) => x.month)])].filter(Boolean).sort().reverse();
+  const months = [...new Set([...S.oom.map((x) => x.month), ...S.cb.filter((c) => c.win).map((c) => c.month), ...S.scen.filter((s) => s.resp.some((r) => r.shout)).map((s) => s.month), ...attMilestones().map((x) => x.month), ...(S.dqc || []).map((x) => x.month)])].filter(Boolean).sort().reverse();
   const head = `<section><h2>Wall of Fame</h2><p class="lead">Every operator who's been recognized, month by month.</p>`;
   if (!months.length) return head + '<div class="card empty"><p>The first winners will show up here once they\'re picked.</p></div></section>';
   return head + months.map((m) => {
@@ -352,6 +353,7 @@ function viewFame() {
     S.oom.filter((x) => x.month === m).forEach((x) => items.push(["Operator of the Month", `${x.zone} · ${x.shift} shift`, x.op]));
     S.cb.filter((x) => x.month === m && x.win).forEach((x) => items.push(["Most Improved Operator", x.area, x.op]));
     S.scen.filter((s) => s.month === m).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => items.push(["Skill Challenge shout-out", s.title, r.op])));
+    (S.dqc || []).filter((x) => x.month === m).forEach((x) => items.push(["Daily Question Champion", `${x.correct} correct answers`, x.op]));
     attMilestones().filter((x) => x.month === m).forEach((x) => items.push([`Perfect Attendance · ${x.level}`, `${x.n} months in a row`, x.op]));
     return `<h3 class="fame-month">${esc(mLabel(m))}</h3><div class="grid">${items.map(([award, sub, id]) => `<div class="card fame"><div class="tag">${esc(award)}</div><div class="name">${esc(opName(id))}</div>${sub ? `<div class="small">${esc(sub)}</div>` : ""}<div class="row">${certBtn(award, opName(id), sub, m)}</div></div>`).join("")}</div>`;
   }).join("") + "</section>";
@@ -479,6 +481,8 @@ function profileHtml() {
     S.oom.filter((x) => x.op === o.id).sort((a, b) => b.month.localeCompare(a.month)).forEach((x) => ach.push(["aw-oom", "Operator of the Month", `${mLabel(x.month)} · ${x.zone} ${x.shift}`]));
     S.cb.filter((x) => x.win && x.op === o.id).sort((a, b) => b.month.localeCompare(a.month)).forEach((x) => ach.push(["aw-cb", "Most Improved Operator", `${mLabel(x.month)} · ${x.area}`]));
     S.scen.forEach((sc) => sc.resp.filter((r) => r.shout && r.op === o.id).forEach(() => ach.push(["aw-sk", "Skill Challenge shout-out", `${sc.title} · ${mLabel(sc.month)}`])));
+    (S.dqc || []).filter((x) => x.op === o.id).sort((a, b) => b.month.localeCompare(a.month)).forEach((x) => ach.push(["aw-dq", "Daily Question Champion", `${mLabel(x.month)} · ${x.correct} correct`]));
+    DQ_STREAKS.filter(([n]) => dqBest(o.id) >= n).forEach(([n, l]) => ach.push(["aw-fire", l.replace(/^\S+ /, "") + " badge", `${n} correct Daily Questions in a row`]));
     attMilestones().filter((x) => x.op === o.id).forEach((x) => ach.push([`att-${x.level.toLowerCase()}`, `Perfect Attendance · ${x.level}`, `${x.n} months in a row · ${mLabel(x.month)}`]));
   }
   const streak = o ? attNow(o.id) : 0;
@@ -526,10 +530,17 @@ function dqIndex(day) {
   if (m === 2 && d === 29) d = 28;
   return Math.round((Date.UTC(2027, m - 1, d) - Date.UTC(2027, 0, 1)) / 86400000) % DAILY_Q.length;
 }
-async function loadDQ(year) {
+// Load from the start of last month so streaks and last month's contest work across the new year.
+function dqFrom() { const [y, m] = etDay().split("-").map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return d.toISOString().slice(0, 10); }
+const DQ_STREAKS = [[100, "🔥 100-day streak"], [30, "🔥 30-day streak"], [7, "🔥 7-day streak"]];
+const dqBadge = (n) => DQ_STREAKS.find(([k]) => n >= k) || null;
+function dqRun(days) { let best = 0, cur = 0, prev = null; [...days].sort().forEach((d) => { const t = Date.parse(d + "T12:00:00Z"); cur = prev !== null && t - prev === 86400000 ? cur + 1 : 1; prev = t; if (cur > best) best = cur; }); return best; }
+function dqBest(opId) { const o = op(opId); const days = new Set((S.dq || []).filter((r) => r.op === opId && r.correct).map((r) => r.day)); return Math.max(o ? o.dqBest || 0 : 0, dqRun(days)); }
+const prevMonthOf = (ym) => { const [y, m] = ym.split("-").map(Number); const d = new Date(Date.UTC(y, m - 2, 1)); return d.toISOString().slice(0, 7); };
+async function loadDQ(from) {
   const out = [];
   for (let i = 0, skip = 0; i < 80; i++) {
-    const page = await queryItems(DQ, { filters: [{ field: "day", op: "startsWith", value: year + "-" }], limit: 100, skip });
+    const page = await queryItems(DQ, { filters: [{ field: "day", op: "ge", value: from }], limit: 100, skip });
     out.push(...page.items);
     if (!page.hasNext) break;
     skip += 100;
@@ -561,12 +572,17 @@ function viewDaily() {
   let stats = "";
   if (me) {
     const m = dqStats(me.id, today.slice(0, 7)), y = dqStats(me.id, today.slice(0, 4)), st = dqStreak(me.id);
-    stats = `<div class="card"><h3>Your record</h3><div class="dq-stats"><div><b>${m.ok}/${m.n}</b><span>This month</span></div><div><b>${y.ok * P}</b><span>Points this year</span></div><div><b>${st}</b><span>Day streak</span></div></div></div>`;
+    const best = dqBest(me.id), next = [...DQ_STREAKS].reverse().find(([k]) => best < k), have = DQ_STREAKS.filter(([k]) => best >= k).reverse();
+    stats = `<div class="card"><h3>Your record</h3><div class="dq-stats"><div><b>${m.ok}/${m.n}</b><span>This month</span></div><div><b>${y.ok * P}</b><span>Points this year</span></div><div><b>${st}</b><span>Day streak</span></div></div>
+    <div class="dq-badges">${DQ_STREAKS.slice().reverse().map(([k, l]) => `<span class="dq-badge${best >= k ? " on" : ""}" title="${k} correct in a row">${esc(l)}</span>`).join("")}</div>
+    <p class="small" style="margin:8px 0 0">${next ? `Best streak: ${best} day${best === 1 ? "" : "s"}. ${next[0] - Math.max(st, 0)} more correct day${next[0] - st === 1 ? "" : "s"} in a row earns the ${next[1].replace(/^\S+ /, "")} badge.` : `Best streak: ${best} days. You've earned every streak badge!`}</p></div>`;
   }
   const month = today.slice(0, 7), board = {};
   (S.dq || []).filter((r) => r.correct && r.day.startsWith(month) && op(r.op)).forEach((r) => { board[r.op] = (board[r.op] || 0) + 1; });
   const top = Object.entries(board).sort((a, b) => b[1] - a[1] || opName(a[0]).localeCompare(opName(b[0]))).slice(0, 10);
-  const lb = `<div class="card"><h3>Top this month</h3>${top.length ? `<ol class="dq-board">${top.map(([id, n]) => `<li>${personLink(personKey("op", op(id)), opName(id))}<span>${n} correct · ${n * P} pts</span></li>`).join("")}</ol>` : '<p class="small">No correct answers yet this month. Be the first!</p>'}</div>`;
+  const pm = prevMonthOf(month), champs = (S.dqc || []).filter((x) => x.month === pm), CP = S.settings.points.dqchamp ?? 10;
+  const champ = champs.length ? `<div class="card win"><div class="tag">🏆 ${esc(mLabel(pm))} Daily Question Champion${champs.length > 1 ? "s" : ""}</div>${champs.map((x) => `<div class="name" style="margin-top:4px">${esc(opName(x.op))}</div><div class="small">${x.correct} correct answers · +${CP} points</div><div class="row" style="margin-top:6px">${certBtn("Daily Question Champion", opName(x.op), `${x.correct} correct answers`, pm)}</div>`).join("")}</div>` : "";
+  const lb = `${champ}<div class="card"><h3>${esc(mLabel(month))} contest</h3><p class="small" style="margin-top:0">Most correct answers by the end of the month wins Daily Question Champion, a certificate, a Wall of Fame spot and ${CP} bonus points. Ties share the title.</p>${top.length ? `<ol class="dq-board">${top.map(([id, n]) => `<li>${personLink(personKey("op", op(id)), opName(id))}<span>${n} correct</span></li>`).join("")}</ol>` : '<p class="small">No correct answers yet this month. Be the first!</p>'}</div>`;
   return `<section><h2>Daily Question</h2><p class="lead">A new question from the IMAP Field Training Guide every day. Get it right for ${P} points in the standings.</p>
   <div class="two"><div class="card dq-card"><div class="tag">${esc(dateLabel)} · Question ${qi + 1} of ${DAILY_Q.length}</div><h3 class="dq-q">${esc(q)}</h3><div class="dq-opts">${choices}</div>${result}${action}</div>
   <div class="dq-side">${stats}${lb}</div></div>
@@ -583,7 +599,13 @@ document.addEventListener("click", (e) => {
     if (!me) { dqPractice = choice; dqPick = null; render(); return; }
     if (dqMine(today)) { dqPick = null; render(); return; }
     const row = { operatorId: me.id, email: ME ? ME.email : "", day: today, q: qi, choice, correct: choice === ans, answeredAt: new Date().toISOString() };
-    save(async () => { const it = await insertItem(DQ, row); (S.dq = S.dq || []).push({ id: it._id, op: me.id, day: today, choice, correct: row.correct }); dqPick = null; }, row.correct ? "Correct!" : "Answer saved");
+    const before = dqBest(me.id); let nb = null;
+    save(async () => {
+      const it = await insertItem(DQ, row); (S.dq = S.dq || []).push({ id: it._id, op: me.id, day: today, choice, correct: row.correct }); dqPick = null;
+      const after = dqBest(me.id);
+      if (after > (me.dqBest || 0)) { try { await patchItemFields(C.ops, me.id, { dqBest: after }); me.dqBest = after; } catch (_) {} }
+      nb = DQ_STREAKS.find(([k]) => before < k && after >= k);
+    }, row.correct ? "Correct!" : "Answer saved").then(() => { if (nb) showPop({ t: `${nb[1]} badge earned!`, m: `That's ${nb[0]} correct Daily Questions in a row. Your new badge shows next to your name across the board.`, s: "Keep the streak going tomorrow." }); });
   }
 });
 /* ---------- company chat ---------- */
@@ -615,13 +637,17 @@ function awardsHtml(key) {
     if (sk) out.push(`<span class="aw aw-sk" title="Skill Challenge shout-outs">Skill shout-out${sk > 1 ? " ×" + sk : ""}</span>`);
     const n = attNow(o.id);
     if (n) out.push(attBadge(n));
+    const dc = (S.dqc || []).filter((x) => x.op === o.id).length;
+    if (dc) out.push(`<span class="aw aw-dq" title="Daily Question Champion">🏆 Daily Champ${dc > 1 ? " ×" + dc : ""}</span>`);
+    const sb = dqBadge(dqBest(o.id));
+    if (sb) out.push(`<span class="aw aw-fire" title="Best Daily Question streak">${sb[1]}</span>`);
   }
   return out.join("");
 }
 function ccName(m) { return m.author || keyName(m.from); }
 function ccHtml() {
   const mine = new Set(myKeys());
-  return CCM.length ? CCM.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${personLink(m.from, ccName(m))}</strong><span class="aw-row">${awardsHtml(m.from)}</span><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("cc|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hi to the team!</p>';
+  return CCM.length ? CCM.map((m) => `<div class="msg${mine.has(m.from) ? " mine" : ""}"><div class="meta"><strong>${String(m.from).startsWith("system:") ? esc(ccName(m)) : personLink(m.from, ccName(m))}</strong><span class="aw-row">${awardsHtml(m.from)}</span><span>${esc(fmtAt(m.at))}</span>${isAdmin() ? delBtn("cc|" + m.id, "Delete") : ""}</div><div class="body">${esc(m.text)}</div></div>`).join("") : '<p class="small">No messages yet. Say hi to the team!</p>';
 }
 function viewCompanyChat() {
   ccMarkSeen();
@@ -1046,7 +1072,7 @@ async function postKudo(from, to, message) {
 }
 function viewPointsAdmin() {
   const y = M.slice(0, 4), rows = standings(y), P = S.settings.points;
-  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received", att: "Clean attendance month", daily: "Daily Question correct" };
+  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination received", att: "Clean attendance month", daily: "Daily Question correct", dqchamp: "Daily Question Champion" };
   const adj = (S.adj || []).filter((x) => (x.month || "").startsWith(y));
   return `<section><h2>${esc(y)} points</h2><p class="lead">Add or take away points for any operator, and set how many points each award is worth. Changes show up in the standings right away.</p>
   <div class="two"><div class="card"><h3>Standings</h3>${rows.length ? `<table><thead><tr><th>#</th><th>Operator</th><th style="text-align:right">Points</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${esc(opName(r.id))}${r.adjPts ? ` <span class="small">(adjusted ${r.adjPts > 0 ? "+" : ""}${r.adjPts})</span>` : ""}</td><td style="text-align:right"><strong>${r.total}</strong></td></tr>`).join("")}</tbody></table>` : '<p class="small">No points yet this year.</p>'}
@@ -1402,19 +1428,20 @@ function viewComeback() {
 
 function standings(year) {
   const P = S.settings.points, m = {};
-  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r[k]++; r.total += n; };
+  const add = (id, k, n) => { if (!op(id)) return; const r = m[id] = m[id] || { id, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0, dqchamp: 0 }; r[k]++; r.total += n; };
   S.oom.filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "oom", P.oom));
   S.scen.filter((x) => x.month.startsWith(year)).forEach((s) => s.resp.filter((r) => r.shout).forEach((r) => add(r.op, "skill", P.skill)));
   S.cb.filter((x) => x.win && x.month.startsWith(year)).forEach((x) => add(x.op, "comeback", P.comeback));
   S.noms.filter((x) => (x.month || "").startsWith(year)).forEach((x) => add(x.op, "nom", P.nom));
   S.ops.forEach((o) => attMonths(year).forEach((m) => { if (attSt(o.id, m) === "clean") add(o.id, "att", P.att || 0); }));
   (S.dq || []).filter((x) => x.correct && x.day.startsWith(year)).forEach((x) => add(x.op, "daily", P.daily ?? 5));
-  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
+  (S.dqc || []).filter((x) => x.month.startsWith(year)).forEach((x) => add(x.op, "dqchamp", P.dqchamp ?? 10));
+  (S.adj || []).filter((x) => (x.month || "").startsWith(year)).forEach((x) => { if (!op(x.op)) return; const r = m[x.op] = m[x.op] || { id: x.op, total: 0, oom: 0, skill: 0, comeback: 0, nom: 0, att: 0, daily: 0, dqchamp: 0 }; r.adjPts = (r.adjPts || 0) + x.pts; r.total += x.pts; });
   return Object.values(m).sort((a, b) => b.total - a.total);
 }
 function viewRanks() {
   const y = thisMonth.slice(0, 4), P = S.settings.points, me = myOp();
-  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination", att: "Clean attendance month", daily: "Daily Question" };
+  const lab = { oom: "Operator of the Month", skill: "Skill shout-out", comeback: "Most Improved win", nom: "Nomination", att: "Clean attendance month", daily: "Daily Question", dqchamp: "Daily Question Champion" };
   const scored = standings(y), seen = new Set(scored.map((r) => r.id));
   const rows = [...scored, ...S.ops.filter((o) => !seen.has(o.id)).sort((a, b) => a.name.localeCompare(b.name)).map((o) => ({ id: o.id, total: 0 }))];
   let rank = 0, prev = null;
@@ -1427,14 +1454,14 @@ function viewRanks() {
     const ahead = rows.filter((x) => x.total > r.total).pop();
     mine = `<div class="card win rk-me"><div class="tag">Where you stand</div><div class="rk-big"><div><b>#${r.rank}</b><span>of ${rows.length}</span></div><div><b>${r.total}</b><span>points</span></div></div><p class="small" style="margin:8px 0 0">${r.total === 0 ? "No points yet this year. Today's Daily Question is a quick way to start." : ahead ? `${ahead.total - r.total} point${ahead.total - r.total === 1 ? "" : "s"} behind #${ahead.rank}.` : "You're in first place. Keep it up!"}</p>${parts(r) ? `<p class="small" style="margin:6px 0 0">${esc(parts(r))}</p>` : ""}</div>`;
   }
-  const how = `<div class="card"><h3>How to earn points</h3><ul class="rk-how">${[["Operator of the Month", P.oom], ["Skill Challenge shout-out", P.skill], ["Most Improved Operator win", P.comeback], ["Each nomination you receive", P.nom], ["Each clean attendance month", P.att], ["Each correct Daily Question", P.daily ?? 5]].map(([t, n]) => `<li><span>${esc(t)}</span><b>${n}</b></li>`).join("")}</ul><p class="small">Standings reset every January.</p></div>`;
+  const how = `<div class="card"><h3>How to earn points</h3><ul class="rk-how">${[["Operator of the Month", P.oom], ["Skill Challenge shout-out", P.skill], ["Most Improved Operator win", P.comeback], ["Each nomination you receive", P.nom], ["Each clean attendance month", P.att], ["Each correct Daily Question", P.daily ?? 5], ["Daily Question Champion (each month)", P.dqchamp ?? 10]].map(([t, n]) => `<li><span>${esc(t)}</span><b>${n}</b></li>`).join("")}</ul><p class="small">Standings reset every January.</p></div>`;
   const list = rows.length ? `<ol class="rk-list">${rows.map((r) => `<li class="${me && r.id === me.id ? "rk-mine" : ""}"><span class="rk-n">${medal(r.rank, r.total) || r.rank}</span><div class="rk-body"><div class="rk-top">${personLink(personKey("op", op(r.id)), opName(r.id))}<b>${r.total}</b></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div>${parts(r) ? `<div class="small">${esc(parts(r))}</div>` : ""}</div></li>`).join("")}</ol>` : '<p class="small">No operators on the roster yet.</p>';
   return `<section><h2>${esc(y)} Standings</h2><p class="lead">Every operator's points for the year, updated as awards, shout-outs and Daily Questions come in.</p>
   <div class="two"><div class="card">${list}</div><div>${mine}${how}</div></div></section>`;
 }
 function viewStandings() {
   const y = M.slice(0, 4), rows = standings(y), max = rows[0]?.total || 1, P = S.settings.points;
-  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination", att: "Clean attendance month", daily: "Daily Question correct" };
+  const lab = { oom: "Op of Month", skill: "Skill shout-out", comeback: "Most Improved", nom: "Nomination", att: "Clean attendance month", daily: "Daily Question correct", dqchamp: "Daily Question Champion" };
   if (!supOk()) return viewLocked("standings");
   return `<section><h2>${esc(y)} standings</h2><p class="lead">Points: Operator of the Month ${P.oom}, Skill shout-out ${P.skill}, Most Improved win ${P.comeback}, each nomination received ${P.nom}.</p>
   ${rows.length ? `<div class="grid">${rows.map((r, i) => `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px"><strong style="font-size:18px">${i + 1}. ${esc(opName(r.id))}</strong><span class="score">${r.total}</span></div><div class="bar"><i style="width:${Math.round(r.total / max * 100)}%"></i></div><div class="small" style="margin-top:6px">${[...Object.keys(lab).filter((k) => r[k]).map((k) => `${lab[k]} ×${r[k]}`), ...(r.adjPts ? [`Adjustments ${r.adjPts > 0 ? "+" : ""}${r.adjPts}`] : [])].join(" · ")}</div></div>`).join("")}</div>` : '<p class="small">No points yet this year.</p>'}</section>
@@ -1768,7 +1795,7 @@ root.addEventListener("submit", (e) => {
     if (!isAdmin()) return;
     const P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily }); S.settings.points = P; }, "Point values saved");
+    return save(async () => { await patchItemFields(C.set, S.settings.id, { pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, pointsDqChamp: P.dqchamp }); S.settings.points = P; }, "Point values saved");
   }
   if (kind === "sched") {
     if (!isAdmin()) return;
@@ -2044,7 +2071,7 @@ root.addEventListener("submit", (e) => {
   if (kind === "settings") {
     const z = splitList(g("zones")), s = splitList(g("shifts")), P = { ...S.settings.points };
     for (const k of Object.keys(P)) { const n = parseInt(g("p_" + k), 10); if (!isNaN(n) && n >= 0) P[k] = n; }
-    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
+    const row = { zones: (z.length ? z : S.settings.zones).join(", "), shifts: (s.length ? s : S.settings.shifts).join(", "), pointsOom: P.oom, pointsSkill: P.skill, pointsComeback: P.comeback, pointsNomination: P.nom, pointsAttendance: P.att, pointsDaily: P.daily, pointsDqChamp: P.dqchamp, nominationDeadline: Math.min(31, Math.max(1, parseInt(g("deadline"), 10) || S.settings.deadline)) };
     return save(async () => {
       if (S.settings.id) await patchItemFields(C.set, S.settings.id, row);
       else { const it = await insertItem(C.set, row); S.settings.id = it._id; }

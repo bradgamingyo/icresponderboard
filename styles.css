@@ -373,3 +373,8 @@ h2 .plink{font-weight:inherit}
 .rk-big span{font-size:13px;opacity:.75}
 .rk-how{list-style:none;margin:0 0 8px;padding:0}
 .rk-how li{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
+.aw-dq{background:#fff4d6;color:#8a5a00;border-color:#f1d27a}
+.aw-fire{background:#ffe7dc;color:#a63b0a;border-color:#f5b89a}
+.dq-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.dq-badge{font-size:12px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px dashed var(--line);opacity:.5;filter:grayscale(1)}
+.dq-badge.on{opacity:1;filter:none;border-style:solid;background:#ffe7dc;color:#a63b0a;border-color:#f5b89a}
