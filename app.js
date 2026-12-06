@@ -1686,6 +1686,7 @@ function supWelcome() {
   if (!su) return null;
   const first = String(su.name || "").trim().split(/\s+/)[0] || "Hi";
   return {
+    noCredit: true,
     title: `${first}, this program runs on you.`,
     body: [
       "Welcome to the IMAP Recognition Board. As a supervisor, you see your crew's work up close every day, so this program depends on you more than anyone. You'll nominate operators who earn it, score Skill Challenge answers, mark late arrivals and call-outs for attendance, and follow up on suggestions.",
@@ -1702,7 +1703,7 @@ function specialHtml() {
   if (acct && acct.spSeen) return "";
   try { if (localStorage.getItem(SPECIAL_KEY + ME.email) === "1") return ""; } catch (_) {}
   return `<article class="home-special" aria-labelledby="sp-h"><div class="home-tag sp-tag">A special note for you</div><h2 id="sp-h">${esc(sp.title)}</h2>${sp.body.map((t) => `<p>${esc(t)}</p>`).join("")}
-  <p class="sp-credit">This program was created by <strong>Jacob Buchanan</strong>, IMAP operator, to make sure the people who keep our roads clear get the recognition they deserve.</p>
+  ${sp.noCredit ? "" : `<p class="sp-credit">This program was created by <strong>Jacob Buchanan</strong>, IMAP operator, to make sure the people who keep our roads clear get the recognition they deserve.</p>`}
   <button class="ghost sp-close" data-act="special-close">Thank you, close this note</button></article>`;
 }
 const HOME_KEY = "imap-home-seen";
