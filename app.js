@@ -1671,10 +1671,10 @@ const HOME_SPECIAL = {
     ]
   },
   "drichards@incidentclear.com": {
-    title: "Dennis, welcome aboard.",
+    title: "Dennis, thanks for taking a look.",
     body: [
-      "You're one of the admins behind the IMAP Recognition Board. That means you'll help pick our winners, keep the program fair and make sure great work on the road never goes unnoticed.",
-      "Thank you for helping lead this effort and for the support you give this team every day. Programs like this only work when leaders believe in them, and having you on board means a lot."
+      "You're getting an early look at the IMAP Recognition Board before it launches. Feel free to click around, try every tab and see what the team will see.",
+      "If anything looks off or you have ideas to make it better, I'd love to hear them. Thank you for your time and for the support you give this team every day."
     ]
   }
 };
