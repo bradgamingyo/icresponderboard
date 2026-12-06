@@ -218,7 +218,28 @@ async function writeups(req, env) {
     const b = await req.json().catch(() => ({}));
     if (b.action === "list") {
       const rows = await queryAll(env, "WriteUps", {});
-      return out({ role, rows: rows.map((r) => ({ id: r.id, op: r.operatorId, name: r.operatorName, zone: r.zone, shift: r.shift, level: r.level, date: r.incidentDate, reason: r.reason, by: r.issuedBy, at: r.createdAt })) });
+      return out({ role, rows: rows.map((r) => ({ id: r.id, op: r.operatorId, name: r.operatorName, zone: r.zone, shift: r.shift, level: r.level, date: r.incidentDate, reason: r.reason, by: r.issuedBy, at: r.createdAt, status: r.status || "", decidedBy: r.decidedBy || "", decidedAt: r.decidedAt || "", note: r.decisionNote || "" })) });
+    }
+    if (b.action === "approve" || b.action === "deny") {
+      if (role !== "admin") return out({ error: "Only an admin can approve or deny a termination." }, 403);
+      const rec = (await query(env, "WriteUps", { _id: { $eq: String(b.id || "") } }, 1))[0];
+      if (!rec || rec.level !== "Terminated") return out({ error: "That termination request wasn't found." }, 404);
+      if (rec.status !== "Pending") return out({ error: "That request was already " + String(rec.status || "handled").toLowerCase() + "." }, 409);
+      const now = new Date().toISOString(), approve = b.action === "approve";
+      const by = String(b.by || email).slice(0, 120);
+      let removed = null;
+      if (approve) {
+        const opRow = (await query(env, "Operators", { _id: { $eq: rec.operatorId } }, 1))[0];
+        removed = opRow ? await removeOperator(env, opRow) : ["already off the roster"];
+      }
+      await wix(env, "/wix-data/v2/items/" + rec.id, { dataCollectionId: "WriteUps", patch: { dataItemId: rec.id, fieldModifications: [
+        { fieldPath: "status", action: "SET_FIELD", setFieldOptions: { value: approve ? "Approved" : "Denied" } },
+        { fieldPath: "decidedBy", action: "SET_FIELD", setFieldOptions: { value: by } },
+        { fieldPath: "decidedAt", action: "SET_FIELD", setFieldOptions: { value: now } },
+        { fieldPath: "decisionNote", action: "SET_FIELD", setFieldOptions: { value: String(b.note || "").slice(0, 1000) } },
+      ] } }, "PATCH");
+      if (rec.issuedByEmail && rec.issuedByEmail !== email) await insertMany(env, "Notifications", [{ to: "email:" + rec.issuedByEmail, kind: "writeup", title: approve ? `Termination of ${rec.operatorName} was approved` : `Termination of ${rec.operatorName} was denied`, body: `${by}${b.note ? ": " + String(b.note).slice(0, 160) : ""}`, link: "/supervisor.html#writeups", from: by, createdAt: now, read: false }]);
+      return out({ ok: true, removed });
     }
     if (b.action === "add" || b.action === "terminate") {
       const level = b.action === "terminate" ? "Terminated" : String(b.level || "");
@@ -227,14 +248,19 @@ async function writeups(req, env) {
       if (!opRow) return out({ error: "That operator is no longer on the roster." }, 404);
       const now = new Date().toISOString();
       const rec = { operatorId: opRow.id, operatorName: opRow.name || "", operatorEmail: String(opRow.email || "").trim().toLowerCase(), zone: opRow.zone || "", shift: opRow.shift || "", level, incidentDate: String(b.date || now.slice(0, 10)), reason: String(b.reason).slice(0, 4000), issuedBy: String(b.by || email).slice(0, 120), issuedByEmail: email, createdAt: now };
+      // Terminations only take effect once an admin approves them.
+      if (level === "Terminated") {
+        const pend = await queryAll(env, "WriteUps", { operatorId: { $eq: opRow.id }, status: { $eq: "Pending" } });
+        if (pend.length) return out({ error: `A termination request for ${rec.operatorName} is already waiting for admin approval.` }, 409);
+        rec.status = "Pending";
+      }
       await insertMany(env, "WriteUps", [rec]);
-      const removed = level === "Terminated" ? await removeOperator(env, opRow) : null;
       if (level !== "Verbal warning") {
         const set = await query(env, "BoardSettings", {}, 1);
         const admins = String(set[0] && set[0].adminEmails || "jbuchanan@incidentclear.com").toLowerCase().split(/[\s,;]+/).filter(Boolean).filter((a) => a !== email);
-        if (admins.length) await insertMany(env, "Notifications", admins.map((a) => ({ to: "email:" + a, kind: "writeup", title: level === "Terminated" ? `${rec.operatorName} was terminated` : `${level} issued to ${rec.operatorName}`, body: `By ${rec.issuedBy}: ${rec.reason}`, link: "/supervisor.html#writeups", from: rec.issuedBy, createdAt: now, read: false })));
+        if (admins.length) await insertMany(env, "Notifications", admins.map((a) => ({ to: "email:" + a, kind: "writeup", title: level === "Terminated" ? `⚠️ Termination request for ${rec.operatorName} needs approval` : `${level} issued to ${rec.operatorName}`, body: `By ${rec.issuedBy}: ${rec.reason}`, link: "/supervisor.html#writeups", from: rec.issuedBy, createdAt: now, read: false })));
       }
-      return out({ ok: true, removed });
+      return out({ ok: true, pending: level === "Terminated" });
     }
     return out({ error: "Unknown action" }, 400);
   } catch (e) {

@@ -388,3 +388,6 @@ button.danger{background:#c81e1e;border-color:#c81e1e;color:#fff}
 button.danger:disabled{opacity:.45;cursor:not-allowed}
 .wu-warn label{display:block;margin:12px 0}
 .wu-warn input{width:100%;margin-top:6px}
+.wu-pend{background:#fff1c2;color:#7a5600;border-color:#e8c45a}
+.wu-den{background:#eceff3;color:#4f5f72;border-color:#c5ced8}
+.wu-approve{border:2px solid #c81e1e;margin-bottom:16px}
