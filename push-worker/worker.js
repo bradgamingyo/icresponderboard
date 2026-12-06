@@ -1,7 +1,7 @@
 // IMAP Board phone alerts (Cloudflare Worker)
 // Every minute it looks for new board notifications and private messages in Wix,
 // and sends a phone push to everyone who turned on phone alerts.
-// It also sends the morning Daily Question reminder and crowns last month's
+// It also sends the Daily Question reminder (day shift 7 AM, night shift 3 PM) and crowns last month's
 // Daily Question Champion on the 1st of each month.
 //
 // Settings it needs (Cloudflare > Worker > Settings > Variables and Secrets):
@@ -52,7 +52,8 @@ function removeSub(env, id) {
 }
 
 /* ---------- daily question jobs ---------- */
-const REMIND_HOUR = 7;            // 7 AM Eastern
+const REMIND_TIMES = [{ group: "day", hour: 7 }, { group: "night", hour: 15 }]; // Eastern time
+const isNight = (o) => /night/i.test(o.shift || "");
 const CONTEST_START = "2026-12";  // first month with a Daily Question contest
 async function queryAll(env, coll, filter) {
   const out = [];
@@ -78,25 +79,31 @@ const opKeys = (o) => [o.email ? "email:" + String(o.email).trim().toLowerCase()
 const monthLabel = (ym) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1, 15)).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" }); };
 
 async function dailyReminder(env, et) {
-  if (et.hour < REMIND_HOUR || et.hour >= 21) return "not time";
-  const batch = "dq-" + et.day;
-  if ((await query(env, "Notifications", { batch: { $eq: batch } }, 1)).length) return "already sent";
-  const [ops, answers, subs] = await Promise.all([
-    queryAll(env, "Operators", {}),
-    queryAll(env, "DailyQuiz", { day: { $eq: et.day } }),
-    queryAll(env, "PushSubscriptions", {}),
-  ]);
-  const answered = new Set(answers.map((a) => a.operatorId));
-  const subKeys = " " + subs.map((s) => s.keys || "").join(" ") + " ";
-  const now = new Date().toISOString();
-  const rows = [];
-  ops.filter((o) => !answered.has(o.id)).forEach((o) => {
-    const to = opKeys(o).find((k) => subKeys.includes(" " + k + " "));
-    if (to) rows.push({ to, kind: "daily", batch, title: "❓ Today's Daily Question is up", body: "Answer it before midnight to earn points and keep your streak going.", link: "/index.html#daily", from: "IMAP Board", createdAt: now, read: false });
-  });
-  rows.push({ to: "system", kind: "marker", batch, title: "Daily Question reminder sent", body: `${rows.length} reminders`, createdAt: now, read: true, pushed: true });
-  await insertMany(env, "Notifications", rows);
-  return `sent ${rows.length - 1}`;
+  // Day shift (and anyone without a shift) at 7 AM, night shift at 3 PM, Eastern time.
+  const due = REMIND_TIMES.filter((r) => et.hour >= r.hour && et.hour < 21);
+  if (!due.length) return "not time";
+  const out = [];
+  for (const r of due) {
+    const batch = `dq-${r.group}-${et.day}`;
+    if ((await query(env, "Notifications", { batch: { $eq: batch } }, 1)).length) { out.push(r.group + ": already sent"); continue; }
+    const [ops, answers, subs] = await Promise.all([
+      queryAll(env, "Operators", {}),
+      queryAll(env, "DailyQuiz", { day: { $eq: et.day } }),
+      queryAll(env, "PushSubscriptions", {}),
+    ]);
+    const answered = new Set(answers.map((a) => a.operatorId));
+    const subKeys = " " + subs.map((s) => s.keys || "").join(" ") + " ";
+    const now = new Date().toISOString();
+    const rows = [];
+    ops.filter((o) => isNight(o) === (r.group === "night") && !answered.has(o.id)).forEach((o) => {
+      const to = opKeys(o).find((k) => subKeys.includes(" " + k + " "));
+      if (to) rows.push({ to, kind: "daily", batch, title: "❓ Today's Daily Question is up", body: "Answer it before midnight to earn points and keep your streak going.", link: "/index.html#daily", from: "IMAP Board", createdAt: now, read: false });
+    });
+    rows.push({ to: "system", kind: "marker", batch, title: "Daily Question reminder sent", body: `${rows.length} reminders`, createdAt: now, read: true, pushed: true });
+    await insertMany(env, "Notifications", rows);
+    out.push(`${r.group}: sent ${rows.length - 1}`);
+  }
+  return out.join(", ");
 }
 
 async function crownChampion(env, et) {
