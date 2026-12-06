@@ -359,3 +359,17 @@ h2 .plink{font-weight:inherit}
 .dq-source{margin-top:18px;padding-top:10px;border-top:1px solid var(--line);opacity:.85}
 .dq-card .pri:disabled{opacity:.5;cursor:not-allowed}
 .dq-side .card+.card{margin-top:14px}
+/* standings */
+.rk-list{list-style:none;margin:0;padding:0}
+.rk-list li{display:flex;gap:12px;align-items:flex-start;padding:10px 6px;border-bottom:1px solid var(--line);border-radius:8px}
+.rk-list li.rk-mine{background:rgba(0,82,159,.1);outline:2px solid var(--asph)}
+.rk-n{flex:0 0 34px;text-align:center;font-weight:800;font-size:18px;line-height:28px}
+.rk-body{flex:1;min-width:0}
+.rk-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:17px}
+.rk-top b{font-size:20px}
+.rk-me{margin-bottom:14px}
+.rk-big{display:flex;gap:28px;margin-top:4px}
+.rk-big b{display:block;font-size:34px;line-height:1.1}
+.rk-big span{font-size:13px;opacity:.75}
+.rk-how{list-style:none;margin:0 0 8px;padding:0}
+.rk-how li{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
