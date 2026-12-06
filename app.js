@@ -160,7 +160,7 @@ async function load() {
       chat: chatRows(chat),
       dqc: dqc.filter((r) => r.operatorId).map((r) => ({ id: r._id, month: r.month || "", op: r.operatorId, correct: Number(r.correct) || 0, answered: Number(r.answered) || 0 })),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
-      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged })),
+      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged, spSeen: !!r.specialSeen })),
       adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       kudos: kudos.map((r) => ({ id: r._id, from: r.fromName || "", to: r.toName || "", text: r.message || "", at: r.postedAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       sug: sug.map((r) => ({ id: r._id, name: r.name || "", cat: r.category || "", text: r.suggestion || "", at: r.submittedAt || "", status: r.status || "New", note: r.supervisorNote || "", assigned: r.assignedTo || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
@@ -1684,6 +1684,8 @@ function specialHtml() {
   const sp = ME && HOME_SPECIAL[ME.email];
   if (!S) return "";
   if (!sp) return "";
+  const acct = S.acct.find((a) => a.email === ME.email);
+  if (acct && acct.spSeen) return "";
   try { if (localStorage.getItem(SPECIAL_KEY + ME.email) === "1") return ""; } catch (_) {}
   return `<article class="home-special" aria-labelledby="sp-h"><div class="home-tag sp-tag">A special note for you</div><h2 id="sp-h">${esc(sp.title)}</h2>${sp.body.map((t) => `<p>${esc(t)}</p>`).join("")}
   <p class="sp-credit">This program was created by <strong>Jacob Buchanan</strong>, IMAP operator, to make sure the people who keep our roads clear get the recognition they deserve.</p>
@@ -1763,7 +1765,14 @@ root.addEventListener("click", (e) => {
   if (a === "dm-open") { dmWith = b.dataset.k; markDMRead(dmWith); render(); window.scrollTo(0, 0); return; }
   if (a === "dm-back") { dmWith = ""; return render(); }
   if (a === "dm-compose") { dmCompose = !dmCompose; render(); if (dmCompose) { const sel = document.querySelector("[data-form=dm-new] select"); if (sel) sel.focus(); } return; }
-  if (a === "special-close") { try { localStorage.setItem(SPECIAL_KEY + ME.email, "1"); } catch (_) {} const el = b.closest(".home-special"); if (el) el.remove(); return; }
+  if (a === "special-close") {
+    try { localStorage.setItem(SPECIAL_KEY + ME.email, "1"); } catch (_) {}
+    const el = b.closest(".home-special"); if (el) el.remove();
+    // Saved to their account so the note never shows again on any device.
+    const acct = S && S.acct.find((x) => x.email === ME.email);
+    if (acct) { acct.spSeen = true; patchItemFields(C.acct, acct.id, { specialSeen: true }).catch(() => {}); }
+    return;
+  }
   if (a === "home-enter") { e.preventDefault(); try { sessionStorage.setItem(HOME_KEY, "1"); } catch (_) {} if (location.hash !== "#month") location.hash = "#month"; else render(); window.scrollTo(0, 0); return; }
   if (a === "askpush-on") { b.disabled = true; b.textContent = "Turning on…"; pushOn().then(() => { askPush = false; render(); }); return; }
   if (a === "askpush-done") { askPush = false; return render(); }
