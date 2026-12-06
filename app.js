@@ -590,7 +590,7 @@ function keyName(k) {
 }
 function dmPeople() {
   const out = [], seen = new Set(), mine = new Set(myKeys().map(canonKey));
-  S.sups.forEach((o) => { out.push({ key: "sup:" + o.id, name: o.name, sub: "Supervisor" }); if (o.email) seen.add(o.email); });
+  S.sups.forEach((o) => { out.push({ key: "sup:" + o.id, name: o.name, sub: o.title || "Supervisor" }); if (o.email) seen.add(o.email); });
   S.ops.forEach((o) => { if (o.email && seen.has(o.email)) return; out.push({ key: "op:" + o.id, name: o.name, sub: [o.zone, o.shift].filter(Boolean).join(" · ") }); if (o.email) seen.add(o.email); });
   adminEmails().forEach((e) => { if (!seen.has(e)) out.push({ key: "email:" + e, name: e, sub: "Admin" }); });
   return out.filter((p) => !mine.has(p.key)).sort((a, b) => a.name.localeCompare(b.name));
