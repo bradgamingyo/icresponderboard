@@ -1680,8 +1680,22 @@ const HOME_SPECIAL = {
   }
 };
 const SPECIAL_KEY = "imap-special-seen-";
+// Every supervisor (not management) gets this note the first time they sign in.
+function supWelcome() {
+  const su = ME && S && S.sups.find((x) => x.email && x.email === ME.email && !x.title);
+  if (!su) return null;
+  const first = String(su.name || "").trim().split(/\s+/)[0] || "Hi";
+  return {
+    title: `${first}, this program runs on you.`,
+    body: [
+      "Welcome to the IMAP Recognition Board. As a supervisor, you see your crew's work up close every day, so this program depends on you more than anyone. You'll nominate operators who earn it, score Skill Challenge answers, mark late arrivals and call-outs for attendance, and follow up on suggestions.",
+      "This program relies heavily on your cooperation. If nominations, scores and attendance don't get done, the recognition stops, operators stop trusting it, and the program won't survive. A few minutes a week from you is what keeps it going.",
+      "Thank you for backing your crew and for helping make this a success."
+    ]
+  };
+}
 function specialHtml() {
-  const sp = ME && HOME_SPECIAL[ME.email];
+  const sp = ME && (HOME_SPECIAL[ME.email] || supWelcome());
   if (!S) return "";
   if (!sp) return "";
   const acct = S.acct.find((a) => a.email === ME.email);
