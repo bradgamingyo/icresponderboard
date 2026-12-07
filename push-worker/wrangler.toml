@@ -1,6 +1,8 @@
 name = "icresponderboard"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+# Keep any settings added in the Cloudflare dashboard when GitHub deploys this worker
+keep_vars = true
 
 # Runs every minute to send phone alerts
 [triggers]
