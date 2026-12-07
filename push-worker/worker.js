@@ -3,7 +3,7 @@
 // and sends a phone push to everyone who turned on phone alerts.
 // It also sends the Daily Question reminder (day shift 7 AM, night shift 3 PM) and crowns last month's
 // Daily Question Champion on the 1st of each month.
-// It also sends the private My Tools reminders (to-do list on /me.html) to the owner's phones.
+// It also sends the owner's private reminders.
 // Once a week it saves a full backup of every board collection into the
 // admin-only "Backups" collection in Wix (the last 8 weekly backups are kept).
 //
@@ -299,14 +299,14 @@ async function removeOperator(env, o) {
   return done;
 }
 
-/* ---------- My Tools (private page: /me.html) ----------
-   A to-do list with phone reminders and a daily attendance log that only the owner can open.
-   Data lives in two admin-only Wix collections (MyTasks, MyAttendance) that the board can't read.
-   The page talks to this endpoint with the signed-in person's Wix token, and we only answer
-   for the owner's email. Reminders are pushed straight to the owner's phones, without going
-   through the shared Notifications collection, so task titles never show up anywhere else. */
+/* ---------- private tools ----------
+   Owner-only endpoint. Every record is encrypted (AES-GCM) before it's saved to Wix, with a key
+   derived from the VAPID_PRIVATE_JWK secret that only lives in Cloudflare. Anyone looking at the
+   Wix collections or the weekly backups sees only dates and scrambled text.
+   (If you ever replace the VAPID keys, export your data first: the old records can't be read after.) */
 const MY_OWNER = "jbuchanan@incidentclear.com";
 const owner = (env) => String(env.MYTOOLS_OWNER || MY_OWNER).trim().toLowerCase();
+const MY_PAGE = "/p-7qk2xv.html";
 const MY_TASKS = "MyTasks", MY_ATT = "MyAttendance";
 const ATT_STATUS = ["Present", "Absent", "Late", "Left early", "Called out", "PTO", "No call no show"];
 const REPEATS = ["none", "daily", "weekdays", "weekly", "monthly"];
@@ -316,14 +316,47 @@ async function ensureMyColls(env) {
   const have = new Set(await wixList(env));
   const perms = { insert: "ADMIN", update: "ADMIN", remove: "ADMIN", read: "ADMIN" };
   const T = (key) => ({ key, displayName: key, type: "TEXT" }), B = (key) => ({ key, displayName: key, type: "BOOLEAN" });
-  const want = {
-    [MY_TASKS]: ["My Tasks (private)", [T("kind"), T("title"), T("notes"), T("due"), T("remindAt"), T("repeat"), T("priority"), B("done"), T("doneAt"), B("reminded"), T("createdAt"), T("lastDigest")]],
-    [MY_ATT]: ["My Attendance (private)", [T("day"), T("operatorId"), T("name"), T("zone"), T("shift"), T("status"), T("note"), T("updatedAt")]],
-  };
-  for (const [id, [displayName, fields]] of Object.entries(want)) {
-    if (!have.has(id)) await wix(env, "/wix-data/v2/collections", { collection: { id, displayName, fields, permissions: perms } });
+  const want = { [MY_TASKS]: [T("kind"), T("remindAt"), B("done"), B("reminded"), T("lastDigest"), T("enc")], [MY_ATT]: [T("day"), T("enc")] };
+  for (const [id, fields] of Object.entries(want)) {
+    if (!have.has(id)) await wix(env, "/wix-data/v2/collections", { collection: { id, displayName: id, fields, permissions: perms } });
   }
   myCollsReady = true;
+}
+
+// encryption
+let myKeyP = null;
+function myKey(env) {
+  if (!myKeyP) myKeyP = (async () => {
+    const d = b64u.dec(JSON.parse(env.VAPID_PRIVATE_JWK).d);
+    const raw = await hkdf(enc("mytools-v1"), d, enc("private tools data key"), 32);
+    return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  })();
+  return myKeyP;
+}
+async function seal(env, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await myKey(env), enc(JSON.stringify(obj)));
+  return b64u.enc(iv) + "." + b64u.enc(ct);
+}
+async function unseal(env, row) {
+  if (!row || !row.enc) return row; // older unencrypted rows still read fine
+  try {
+    const [iv, ct] = String(row.enc).split(".");
+    const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64u.dec(iv) }, await myKey(env), b64u.dec(ct));
+    return { ...row, ...JSON.parse(new TextDecoder().decode(pt)) };
+  } catch (_) { return { ...row, broken: true }; }
+}
+const unsealAll = (env, rows) => Promise.all(rows.map((r) => unseal(env, r)));
+const TASK_SECRET = ["title", "notes", "due", "repeat", "priority", "doneAt", "createdAt"];
+async function saveTask(env, id, t) {
+  const secret = Object.fromEntries(TASK_SECRET.map((k) => [k, t[k] ?? ""]));
+  const row = { kind: "task", remindAt: t.remindAt || "", done: !!t.done, reminded: !!t.reminded, enc: await seal(env, secret) };
+  // clear any old plain-text fields
+  TASK_SECRET.forEach((k) => { row[k] = null; });
+  if (id) { await setFields(env, MY_TASKS, id, row); return id; }
+  TASK_SECRET.forEach((k) => { delete row[k]; });
+  const j = await wix(env, "/wix-data/v2/items", { dataCollectionId: MY_TASKS, dataItem: { data: row } });
+  return j.dataItem.id;
 }
 
 // Eastern-time helpers for repeating reminders (keeps the same clock time across daylight saving changes)
@@ -362,23 +395,22 @@ async function pushOwner(env, msg) {
   return sent;
 }
 function setFields(env, coll, id, obj) {
-  return wix(env, "/wix-data/v2/items/" + id, { dataCollectionId: coll, patch: { dataItemId: id, fieldModifications: Object.entries(obj).map(([fieldPath, value]) => ({ fieldPath, action: "SET_FIELD", setFieldOptions: { value } })) } }, "PATCH");
+  return wix(env, "/wix-data/v2/items/" + id, { dataCollectionId: coll, patch: { dataItemId: id, fieldModifications: Object.entries(obj).map(([fieldPath, value]) => value === null ? { fieldPath, action: "REMOVE_FIELD" } : { fieldPath, action: "SET_FIELD", setFieldOptions: { value } }) } }, "PATCH");
 }
 
 // Runs every minute from the cron: sends due reminders and a 6 AM morning list.
 async function myReminders(env) {
   await ensureMyColls(env);
   const now = Date.now(), nowIso = new Date(now).toISOString();
-  const due = (await queryAll(env, MY_TASKS, { remindAt: { $lte: nowIso } })).filter((t) => t.kind !== "state" && t.remindAt && t.done !== true && t.reminded !== true);
+  const due = await unsealAll(env, (await queryAll(env, MY_TASKS, { remindAt: { $lte: nowIso } })).filter((t) => t.kind !== "state" && t.remindAt && t.done !== true && t.reminded !== true));
   let sent = 0;
   for (const t of due) {
+    if (t.broken) continue;
     const late = now - Date.parse(t.remindAt) > 6 * 3600000; // don't fire stale reminders after a long outage
-    if (!late) { await pushOwner(env, { title: "⏰ " + (t.title || "Reminder"), body: t.notes || (t.due ? "Due " + t.due : "Tap to open your to-do list"), url: SITE + "/me.html#todo", tag: "my-" + t.id }); sent++; }
+    if (!late) { await pushOwner(env, { title: "⏰ " + (t.title || "Reminder"), body: t.notes || (t.due ? "Due " + t.due : "Tap to open your to-do list"), url: SITE + MY_PAGE + "#todo", tag: "my-" + t.id }); sent++; }
     if (t.repeat && t.repeat !== "none") {
       const nx = nextRun(Date.parse(t.remindAt), t.repeat, now);
-      const upd = { remindAt: new Date(nx).toISOString(), reminded: false };
-      if (t.due) upd.due = etDate(nx);
-      await setFields(env, MY_TASKS, t.id, upd);
+      await saveTask(env, t.id, { ...t, remindAt: new Date(nx).toISOString(), reminded: false, due: t.due ? etDate(nx) : "" });
     } else await setFields(env, MY_TASKS, t.id, { reminded: true });
   }
   // Morning list at 6 AM Eastern
@@ -387,14 +419,14 @@ async function myReminders(env) {
   if (et.h >= 6 && et.h < 12) {
     const st = (await query(env, MY_TASKS, { kind: { $eq: "state" } }, 1))[0];
     if (!st || st.lastDigest !== today) {
-      const open = (await queryAll(env, MY_TASKS, {})).filter((t) => t.kind !== "state" && t.done !== true);
+      const open = await unsealAll(env, (await queryAll(env, MY_TASKS, { done: { $ne: true } })).filter((t) => t.kind !== "state"));
       const over = open.filter((t) => t.due && t.due < today).length, tod = open.filter((t) => t.due === today).length;
-      if (over || tod) await pushOwner(env, { title: "📋 Today's to-do list", body: [tod ? `${tod} due today` : "", over ? `${over} overdue` : ""].filter(Boolean).join(" · "), url: SITE + "/me.html#todo", tag: "my-digest" });
+      if (over || tod) await pushOwner(env, { title: "📋 Today's to-do list", body: [tod ? `${tod} due today` : "", over ? `${over} overdue` : ""].filter(Boolean).join(" · "), url: SITE + MY_PAGE + "#todo", tag: "my-digest" });
       if (st) await setFields(env, MY_TASKS, st.id, { lastDigest: today }); else await insertMany(env, MY_TASKS, [{ kind: "state", lastDigest: today }]);
       digest = "morning list sent";
     }
   }
-  return `my reminders: ${sent}${digest ? ", " + digest : ""}`;
+  return `private reminders: ${sent}${digest ? ", " + digest : ""}`;
 }
 
 async function mine(req, env) {
@@ -402,16 +434,17 @@ async function mine(req, env) {
   if (req.method === "OPTIONS") return new Response(null, { headers: h });
   const out = (body, status = 200) => Response.json(body, { status, headers: h });
   try {
-    if (req.method !== "POST") return out({ error: "POST only" }, 405);
+    if (req.method !== "POST") return out({ error: "Not found" }, 404);
     const email = await whoIs(req.headers.get("Authorization") || "");
-    if (!email || email !== owner(env)) return out({ error: "This page is private." }, 403);
+    if (!email || email !== owner(env)) return out({ error: "Not found" }, 404);
     await ensureMyColls(env);
     const b = await req.json().catch(() => ({}));
     const s = (v, n) => String(v ?? "").slice(0, n);
-    const taskOut = (t) => ({ id: t.id, title: t.title || "", notes: t.notes || "", due: t.due || "", remindAt: t.remindAt || "", repeat: t.repeat || "none", priority: t.priority || "", done: t.done === true, doneAt: t.doneAt || "", createdAt: t.createdAt || "" });
+    const taskOut = (t) => ({ id: t.id, title: t.broken ? "(can't be read)" : t.title || "", notes: t.notes || "", due: t.due || "", remindAt: t.remindAt || "", repeat: t.repeat || "none", priority: t.priority || "", done: t.done === true, doneAt: t.doneAt || "", createdAt: t.createdAt || "" });
+    const getTask = async (id) => { const r = (await query(env, MY_TASKS, { _id: { $eq: s(id, 80) } }, 1))[0]; return r && r.kind !== "state" ? unseal(env, r) : null; };
     if (b.action === "load") {
       const [tasks, ops] = await Promise.all([queryAll(env, MY_TASKS, {}), queryAll(env, "Operators", {})]);
-      return out({ tasks: tasks.filter((t) => t.kind !== "state").map(taskOut), ops: ops.map((o) => ({ id: o.id, name: o.name || "", zone: o.zone || "", shift: o.shift || "" })) });
+      return out({ tasks: (await unsealAll(env, tasks.filter((t) => t.kind !== "state"))).map(taskOut), ops: ops.map((o) => ({ id: o.id, name: o.name || "", zone: o.zone || "", shift: o.shift || "" })) });
     }
     if (b.action === "task-save") {
       const t = b.task || {};
@@ -420,54 +453,57 @@ async function mine(req, env) {
       const remindAt = t.remindAt && !isNaN(Date.parse(t.remindAt)) ? new Date(t.remindAt).toISOString() : "";
       const row = { title, notes: s(t.notes, 2000), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || "") ? t.due : "", remindAt, repeat: REPEATS.includes(t.repeat) ? t.repeat : "none", priority: t.priority === "high" ? "high" : "", reminded: false };
       if (t.id) {
-        const old = (await query(env, MY_TASKS, { _id: { $eq: s(t.id, 80) } }, 1))[0];
-        if (!old || old.kind === "state") return out({ error: "That task was already deleted." }, 404);
-        await setFields(env, MY_TASKS, old.id, row);
-        return out({ task: taskOut({ ...old, ...row }) });
+        const old = await getTask(t.id);
+        if (!old) return out({ error: "That task was already deleted." }, 404);
+        const merged = { ...old, ...row };
+        await saveTask(env, old.id, merged);
+        return out({ task: taskOut(merged) });
       }
-      const full = { ...row, kind: "task", done: false, createdAt: new Date().toISOString() };
-      const j = await wix(env, "/wix-data/v2/items", { dataCollectionId: MY_TASKS, dataItem: { data: full } });
-      return out({ task: taskOut({ id: j.dataItem.id, ...full }) });
+      const full = { ...row, done: false, doneAt: "", createdAt: new Date().toISOString() };
+      const id = await saveTask(env, "", full);
+      return out({ task: taskOut({ id, ...full }) });
     }
     if (b.action === "task-done") {
-      const old = (await query(env, MY_TASKS, { _id: { $eq: s(b.id, 80) } }, 1))[0];
-      if (!old || old.kind === "state") return out({ error: "That task was already deleted." }, 404);
+      const old = await getTask(b.id);
+      if (!old) return out({ error: "That task was already deleted." }, 404);
       const doneAt = b.done ? new Date().toISOString() : "";
       // A repeating task rolls forward to its next date instead of staying done.
       if (b.done && old.repeat && old.repeat !== "none" && old.remindAt) {
         const nx = nextRun(Date.parse(old.remindAt), old.repeat, Math.max(Date.now(), Date.parse(old.remindAt)));
-        const upd = { remindAt: new Date(nx).toISOString(), reminded: false, doneAt };
-        if (old.due) upd.due = etDate(nx);
-        await setFields(env, MY_TASKS, old.id, upd);
-        return out({ task: taskOut({ ...old, ...upd }), rolled: true });
+        const upd = { ...old, remindAt: new Date(nx).toISOString(), reminded: false, doneAt, due: old.due ? etDate(nx) : "" };
+        await saveTask(env, old.id, upd);
+        return out({ task: taskOut(upd), rolled: true });
       }
-      await setFields(env, MY_TASKS, old.id, { done: !!b.done, doneAt });
-      return out({ task: taskOut({ ...old, done: !!b.done, doneAt }) });
+      const upd = { ...old, done: !!b.done, doneAt };
+      await saveTask(env, old.id, upd);
+      return out({ task: taskOut(upd) });
     }
     if (b.action === "task-del") {
       await wix(env, "/wix-data/v2/items/" + encodeURIComponent(s(b.id, 80)) + "?dataCollectionId=" + MY_TASKS, null, "DELETE").catch(() => {});
       return out({ ok: true });
     }
     if (b.action === "att-list") {
-      const from = s(b.from, 10), to = s(b.to, 10);
-      const rows = await queryAll(env, MY_ATT, { day: { $gte: from, $lte: to } });
-      return out({ rows: rows.map((r) => ({ id: r.id, day: r.day, op: r.operatorId, name: r.name, zone: r.zone, shift: r.shift, status: r.status, note: r.note || "" })) });
+      const rows = await unsealAll(env, await queryAll(env, MY_ATT, { day: { $gte: s(b.from, 10), $lte: s(b.to, 10) } }));
+      return out({ rows: rows.filter((r) => !r.broken).map((r) => ({ id: r.id, day: r.day, op: r.operatorId, name: r.name, zone: r.zone, shift: r.shift, status: r.status, note: r.note || "" })) });
     }
     if (b.action === "att-set") {
       const day = s(b.day, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return out({ error: "Pick a date." }, 400);
       const entries = (Array.isArray(b.entries) ? b.entries : []).slice(0, 500);
-      const existing = await queryAll(env, MY_ATT, { day: { $eq: day } });
+      const existing = await unsealAll(env, await queryAll(env, MY_ATT, { day: { $eq: day } }));
       const byOp = new Map(existing.map((r) => [r.operatorId, r]));
-      const now = new Date().toISOString(), adds = [], saved = [];
+      const now = new Date().toISOString(), adds = [];
+      const ATT_PLAIN = ["operatorId", "name", "zone", "shift", "status", "note", "updatedAt"].map((k) => [k, null]);
       for (const e of entries) {
-        const op = s(e.op, 80), status = ATT_STATUS.includes(e.status) ? e.status : "", note = s(e.note, 500), cur = byOp.get(op);
+        const op = s(e.op, 80), status = ATT_STATUS.includes(e.status) ? e.status : "", cur = byOp.get(op);
         if (!status) { if (cur) await wix(env, "/wix-data/v2/items/" + cur.id + "?dataCollectionId=" + MY_ATT, null, "DELETE").catch(() => {}); continue; }
-        if (cur) { await setFields(env, MY_ATT, cur.id, { status, note, updatedAt: now }); saved.push({ id: cur.id, day, op, name: cur.name, zone: cur.zone, shift: cur.shift, status, note }); }
-        else adds.push({ day, operatorId: op, name: s(e.name, 120), zone: s(e.zone, 60), shift: s(e.shift, 60), status, note, updatedAt: now });
+        const secret = { operatorId: op, name: s(e.name, 120) || (cur && cur.name) || "", zone: s(e.zone, 60) || (cur && cur.zone) || "", shift: s(e.shift, 60) || (cur && cur.shift) || "", status, note: s(e.note, 500), updatedAt: now };
+        const sealed = await seal(env, secret);
+        if (cur) await setFields(env, MY_ATT, cur.id, { ...Object.fromEntries(ATT_PLAIN), enc: sealed });
+        else adds.push({ day, enc: sealed });
       }
       if (adds.length) await insertMany(env, MY_ATT, adds);
-      return out({ ok: true, count: saved.length + adds.length });
+      return out({ ok: true });
     }
     return out({ error: "Unknown action" }, 400);
   } catch (e) {

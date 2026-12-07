@@ -1,5 +1,3 @@
-// My Tools: a private page (to-do list with phone reminders + daily attendance log).
-// Everything is read and saved through the IMAP Board worker, which only answers for the owner.
 import { accessToken } from "/js/wix/client.js";
 import { currentUser, startLogin, signOut } from "/js/auth.js?v=mx9469jm";
 import { insertItem } from "/js/wix/items.js";
@@ -25,11 +23,18 @@ let TASKS = [], OPS = [], editing = null, showDone = false, showAdd = false;
 let attDay = etDay(), attZone = "", attShift = "", attQ = "", ATT = {}, attDirty = {}, attLoadedFor = "";
 let repRange = "month", repFrom = "", repTo = "", REP = null, repOp = "";
 let pushState = "unknown";
+// Anyone who isn't the owner is sent to the main board without seeing anything here.
+const OWNER_HASH = "a00d9d308d1666395ed4ee252ed0c364b580013b4de10bef4e3a784d05a51aec";
+function leave() { state = "gone"; root.innerHTML = ""; location.replace("/index.html"); }
+async function isOwner(email) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(low(email)));
+  return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("") === OWNER_HASH;
+}
 
 async function api(body) {
   const r = await fetch(WORKER + "/me", { method: "POST", headers: { "Content-Type": "application/json", Authorization: await accessToken() }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 403) { state = "denied"; render(); throw new Error(j.error || "This page is private."); }
+  if (r.status === 403 || r.status === 404) { leave(); throw new Error(""); }
   if (!r.ok) throw new Error(j.error || "The server didn't respond. Try again in a minute.");
   return j;
 }
@@ -224,10 +229,9 @@ function downloadCsv() {
 /* ---------- shell ---------- */
 function render() {
   const t = tab();
+  if (state === "checking" || state === "gone") { root.innerHTML = ""; return; }
   let body;
-  if (state === "checking" || state === "loading") body = '<p class="me-empty">Loading…</p>';
-  else if (state === "out") body = '<div class="card" style="max-width:460px"><h2>Sign in</h2><p class="small">Sign in with your work email to open your tools.</p><button class="pri" data-act="signin">Sign in</button></div>';
-  else if (state === "denied") body = '<div class="card" style="max-width:460px"><h2>🔒 Private page</h2><p>This page is private.</p><p><a href="/index.html">Go to the IMAP Board</a></p></div>';
+  if (state === "loading") body = '<p class="me-empty">Loading…</p>';
   else if (state === "error") body = `<div class="card" style="max-width:520px"><p>${esc(err)}</p><button class="pri" data-act="reload">Try again</button></div>`;
   else body = t === "att" ? viewAtt() : t === "report" ? viewReport() : viewTodo();
   const ok = state === "ok";
@@ -241,14 +245,14 @@ function render() {
 
 async function boot() {
   ME = await currentUser();
-  if (!ME) { state = "out"; render(); return; }
-  if (!ME.work) { state = "denied"; render(); return; }
+  if (!ME) { state = "gone"; startLogin().catch(() => location.replace("/index.html")); return; }
+  if (!(await isOwner(ME.email))) { leave(); return; }
   state = "loading"; render();
   try {
     const j = await api({ action: "load" });
     TASKS = j.tasks || []; OPS = j.ops || [];
     state = "ok";
-  } catch (e) { if (state !== "denied") { state = "error"; err = e.message; } }
+  } catch (e) { if (state === "gone") return; state = "error"; err = e.message; }
   await refreshPush();
   render();
 }
@@ -265,7 +269,6 @@ root.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const a = b.dataset.act, id = b.dataset.id;
-  if (a === "signin") { b.disabled = true; startLogin().catch(() => { b.disabled = false; toast("Couldn't open sign-in. Try again."); }); return; }
   if (a === "signout") { signOut(); return; }
   if (a === "reload") { boot(); return; }
   if (a === "push-on") { pushOn(); return; }

@@ -1,4 +1,4 @@
-/* My Tools (private page) */
+
 .me-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
 .me-top .acts{display:flex;gap:8px;flex-wrap:wrap;padding-bottom:4px}
 .me-lock{display:inline-flex;gap:6px;align-items:center;font-size:13px;background:var(--deep);color:#fff;border-radius:999px;padding:3px 10px;margin-left:6px}
