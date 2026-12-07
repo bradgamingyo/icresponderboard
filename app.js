@@ -160,7 +160,7 @@ async function load() {
       chat: chatRows(chat),
       dqc: dqc.filter((r) => r.operatorId).map((r) => ({ id: r._id, month: r.month || "", op: r.operatorId, correct: Number(r.correct) || 0, answered: Number(r.answered) || 0 })),
       att: att.map((r) => ({ id: r._id, op: r.operatorId, month: r.month || "", status: r.status || "clean" })),
-      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged, spSeen: !!r.specialSeen })),
+      acct: acct.map((r) => ({ id: r._id, email: String(r.email || "").trim().toLowerCase(), name: r.name || "", first: r.firstSeen || "", last: r.lastSeen || "", pwOk: !!r.passwordChanged, spSeen: !!r.specialSeen, presence: r.presence || "" })),
       adj: adj.map((r) => ({ id: r._id, op: r.operatorId, pts: Number(r.points) || 0, reason: r.reason || "", month: r.month || "", at: r.createdAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       kudos: kudos.map((r) => ({ id: r._id, from: r.fromName || "", to: r.toName || "", text: r.message || "", at: r.postedAt || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
       sug: sug.map((r) => ({ id: r._id, name: r.name || "", cat: r.category || "", text: r.suggestion || "", at: r.submittedAt || "", status: r.status || "New", note: r.supervisorNote || "", assigned: r.assignedTo || "" })).sort((a, b) => String(b.at).localeCompare(String(a.at))),
@@ -445,7 +445,7 @@ const PHONE_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" s
 const MAIL_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>';
 function rosterRow(key, name, tag, unit, phone, mine) {
   const q = low([name, unit, tag].join(" "));
-  return `<li class="rrow" data-q="${esc(q)}"><div class="rmain">${personLink(key, name)}${tag ? ` <span class="aw aw-role">${esc(tag)}</span>` : ""}<span class="small">${unit ? "Unit #" + esc(unit) : ""}</span></div><div class="ract">${phone ? `<a class="icon-btn sm" href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}" aria-label="Call ${esc(name)}">${PHONE_SVG}</a>` : ""}${mine ? "" : `<button type="button" class="icon-btn sm" data-act="person-msg" data-k="${esc(canonKey(key))}" aria-label="Message ${esc(name)}">${MAIL_SVG}</button>`}</div></li>`;
+  return `<li class="rrow" data-q="${esc(q)}"><div class="rmain">${presDot(presenceOfKey(key), "pres-inline")}${personLink(key, name)}${tag ? ` <span class="aw aw-role">${esc(tag)}</span>` : ""}<span class="small">${unit ? "Unit #" + esc(unit) : ""}</span></div><div class="ract">${phone ? `<a class="icon-btn sm" href="tel:${esc(phone.replace(/[^0-9+]/g, ""))}" aria-label="Call ${esc(name)}">${PHONE_SVG}</a>` : ""}${mine ? "" : `<button type="button" class="icon-btn sm" data-act="person-msg" data-k="${esc(canonKey(key))}" aria-label="Message ${esc(name)}">${MAIL_SVG}</button>`}</div></li>`;
 }
 function viewRoster() {
   const mine = new Set(myKeys().map(canonKey));
@@ -470,6 +470,36 @@ function viewRoster() {
 }
 /* ---------- people profiles ---------- */
 let profKey = "";
+/* ---------- status (available / busy / away) ---------- */
+// Saved on the person's Accounts row, so it works for operators, supervisors and admins alike.
+const PRESENCE = [["available", "Available"], ["busy", "Busy"], ["away", "Away"]];
+let presMenu = false;
+const presLabel = (p) => (PRESENCE.find(([k]) => k === p) || ["", ""])[1];
+function presenceOfEmail(email) { const a = email && S && S.acct.find((x) => x.email === email); return a && presLabel(a.presence) ? a.presence : ""; }
+function presenceOfKey(key) {
+  if (!S || !key) return "";
+  const k = canonKey(key), { o, su } = personOf(k);
+  return presenceOfEmail((o && o.email) || (su && su.email) || (k.startsWith("email:") ? k.slice(6) : ""));
+}
+const presDot = (p, cls) => p ? `<span class="pres pres-${p}${cls ? " " + cls : ""}" role="img" aria-label="${presLabel(p)}" title="${presLabel(p)}"></span>` : "";
+const presPicker = (cur) => `<div class="pres-pick" role="group" aria-label="Set your status">${PRESENCE.map(([k, l]) => `<button type="button" class="pres-opt${cur === k ? " on" : ""}" data-act="pres-set" data-v="${k}" aria-pressed="${cur === k}"><span class="pres pres-${k}" aria-hidden="true"></span>${l}</button>`).join("")}</div>`;
+function presBtn() {
+  if (!S || !ME || !S.acct.some((x) => x.email === ME.email)) return "";
+  const me = presenceOfEmail(ME.email);
+  return `<div class="pres-wrap"><button type="button" class="icon-btn pres-btn" data-act="pres-menu" aria-expanded="${presMenu}" aria-label="Your status: ${me ? presLabel(me) : "not set"}. Change it">${me ? presDot(me) : '<span class="pres pres-none" aria-hidden="true"></span>'}</button>${presMenu ? `<div class="pres-menu"><div class="small" style="margin:0 4px 6px;font-weight:700">Your status</div>${presPicker(me)}</div>` : ""}</div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest('[data-act="pres-menu"],[data-act="pres-set"]');
+  if (!b) { if (presMenu && !e.target.closest(".pres-menu")) { presMenu = false; render(); } return; }
+  if (b.dataset.act === "pres-menu") { presMenu = !presMenu; render(); return; }
+  const v = b.dataset.v, a = S && ME && S.acct.find((x) => x.email === ME.email);
+  presMenu = false;
+  if (!a || !presLabel(v)) { render(); return; }
+  if (a.presence === v) { render(); return; }
+  const prev = a.presence; a.presence = v; render(); presRefreshModal();
+  patchItemFields(C.acct, a.id, { presence: v, presenceAt: new Date().toISOString() }).then(() => setStatus("Status set to " + presLabel(v))).catch(() => { a.presence = prev; setStatus("Couldn't save your status. Try again."); render(); presRefreshModal(); });
+});
+function presRefreshModal() { const w = document.getElementById("pmodal-root"); if (w && profKey) w.innerHTML = profileHtml(); }
 function personLink(key, name) { return `<button type="button" class="plink" data-act="person" data-k="${esc(canonKey(key))}">${esc(name)}</button>`; }
 function profileHtml() {
   if (!profKey) return "";
@@ -493,7 +523,8 @@ function profileHtml() {
   const kudos = S.kudos.filter((k) => low(k.to) === low(name)).length;
   return `<div class="pmodal-back" data-act="person-close"></div><div class="pmodal" role="dialog" aria-modal="true" aria-label="${esc(name)}'s profile">
   <button type="button" class="ghost pclose" data-act="person-close" aria-label="Close profile">✕</button>
-  <div class="phead"><div class="pav" aria-hidden="true">${esc(name.split(" ").map((w) => w[0] || "").join("").slice(0, 2).toUpperCase())}</div><div><h2>${esc(name)}</h2><div class="aw-row">${admin ? '<span class="aw aw-role">Admin</span>' : su ? '<span class="aw aw-role">Supervisor</span>' : ""}${su && su.title ? `<span class="small">${esc(su.title)}</span>` : ""}</div>${where ? `<div class="small" style="margin-top:4px">${esc(where)}</div>` : ""}</div></div>
+  <div class="phead"><div class="tx-av-wrap"><div class="pav" aria-hidden="true">${esc(name.split(" ").map((w) => w[0] || "").join("").slice(0, 2).toUpperCase())}</div>${presDot(presenceOfKey(profKey), "pres-av lg")}</div><div><h2>${esc(name)}</h2><div class="aw-row">${admin ? '<span class="aw aw-role">Admin</span>' : su ? '<span class="aw aw-role">Supervisor</span>' : ""}${su && su.title ? `<span class="small">${esc(su.title)}</span>` : ""}</div>${where ? `<div class="small" style="margin-top:4px">${esc(where)}</div>` : ""}${!self && presenceOfKey(profKey) ? `<div class="pres-label">${presDot(presenceOfKey(profKey))}${presLabel(presenceOfKey(profKey))}</div>` : ""}</div></div>
+  ${self && S.acct.some((x) => ME && x.email === ME.email) ? `<div class="pres-self"><div class="small" style="font-weight:700;margin-bottom:6px">Your status</div>${presPicker(presenceOfKey(profKey))}</div>` : ""}
   ${o && o.bio ? `<p class="pbio">${esc(o.bio)}</p>` : self && o ? '<p class="small pbio-empty">Add a short bio from the Profile button at the top.</p>' : ""}
   ${self ? "" : `<button type="button" class="pri pmsg" data-act="person-msg" data-k="${esc(canonKey(profKey))}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg> Message ${esc(name.split(" ")[0])}</button>`}
   <h3>Contact</h3><ul class="pinfo">
@@ -857,13 +888,13 @@ function dmThreadHtml() {
 }
 function dmListHtml() {
   const mine = dmMineSet(), cs = dmConvos();
-  return cs.length ? `<ul class="tx-list">${cs.map((c) => { const n = keyName(c.partner); return `<li><button type="button" class="tx-item${c.unread ? " unread" : ""}" data-act="dm-open" data-k="${esc(c.partner)}"><span class="tx-av" aria-hidden="true">${esc(initials(n))}</span><span class="tx-mid"><span class="tx-top"><strong>${esc(n)}</strong><span class="tx-when">${esc(dmTime(c.last.at))}</span></span><span class="tx-snip">${esc(mine.has(c.last.from) ? "You: " : "")}${esc(c.last.text)}</span></span>${c.unread ? `<span class="tx-dot" aria-label="${c.unread} unread"></span>` : ""}</button></li>`; }).join("")}</ul>` : '<p class="tx-empty">No conversations yet. Tap the pencil to start one.</p>';
+  return cs.length ? `<ul class="tx-list">${cs.map((c) => { const n = keyName(c.partner); return `<li><button type="button" class="tx-item${c.unread ? " unread" : ""}" data-act="dm-open" data-k="${esc(c.partner)}"><span class="tx-av-wrap"><span class="tx-av" aria-hidden="true">${esc(initials(n))}</span>${presDot(presenceOfKey(c.partner), "pres-av")}</span><span class="tx-mid"><span class="tx-top"><strong>${esc(n)}</strong><span class="tx-when">${esc(dmTime(c.last.at))}</span></span><span class="tx-snip">${esc(mine.has(c.last.from) ? "You: " : "")}${esc(c.last.text)}</span></span>${c.unread ? `<span class="tx-dot" aria-label="${c.unread} unread"></span>` : ""}</button></li>`; }).join("")}</ul>` : '<p class="tx-empty">No conversations yet. Tap the pencil to start one.</p>';
 }
 let dmCompose = false;
 function viewMessages() {
   if (dmWith) {
     const n = keyName(dmWith);
-    return `<section class="tx"><div class="tx-card"><div class="tx-head"><button class="tx-back" data-act="dm-back" aria-label="All messages">‹</button><button type="button" class="tx-who" data-act="person" data-k="${esc(canonKey(dmWith))}"><span class="tx-av sm" aria-hidden="true">${esc(initials(n))}</span><strong>${esc(n)}</strong></button><span></span></div>
+    return `<section class="tx"><div class="tx-card"><div class="tx-head"><button class="tx-back" data-act="dm-back" aria-label="All messages">‹</button><button type="button" class="tx-who" data-act="person" data-k="${esc(canonKey(dmWith))}"><span class="tx-av-wrap"><span class="tx-av sm" aria-hidden="true">${esc(initials(n))}</span>${presDot(presenceOfKey(dmWith), "pres-av")}</span><strong>${esc(n)}</strong></button><span></span></div>
     <div class="tx-thread" id="dm-msgs">${dmThreadHtml()}</div>
     <form data-form="dm" class="tx-compose"><label class="sr" for="dm-text">Message</label><textarea id="dm-text" name="text" required rows="1" placeholder="Message" enterkeyhint="send"></textarea><button class="tx-send" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button></form></div>
     <p class="tx-note">Messages are for work communication and may be reviewed by management.</p></section>`;
@@ -1755,7 +1786,7 @@ function render() {
   else if (MODE === "admin" && !isAdmin()) body = viewAdminLocked();
   else if (MODE === "sup" && !supOk()) body = viewLocked("panel");
   else body = t === "nominate" ? viewNominate() : t === "writeups" ? viewWriteups() : t === "ranks" ? viewRanks() : t === "daily" ? viewDaily() : t === "skills" || t === "judge" ? viewSkills() : t === "comeback" ? viewComeback() : t === "standings" ? viewStandings() : t === "sugadmin" ? viewSugAdmin() : t === "sups" ? viewSupsAdmin() : t === "points" ? viewPointsAdmin() : t === "noms" ? viewNomsAdmin() : t === "alerts" ? viewAlerts() : t === "accounts" ? viewAccounts() : t === "messages" ? viewMessages() : t === "teamchat" ? viewCompanyChat() : t === "roster" ? viewRoster() : t === "attendance" ? (MODE === "sup" ? viewAttSup() : viewAttMain()) : t === "schedule" ? viewSchedule() : t === "passcodes" ? viewPasscodes() : t === "chat" ? viewChat() : t === "suggest" ? viewSuggest() : t === "fame" ? viewFame() : t === "kudos" ? viewKudos() : viewMonth();
-  root.innerHTML = `<header class="top"><div class="hdr-icons"><a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
+  root.innerHTML = `<header class="top"><div class="hdr-icons">${presBtn()}<a class="icon-btn bell" href="#messages" aria-label="Messages"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg>${dmBadge()}</a>${notifBell()}</div><div class="wrap"><div class="brand"><a href="${MODE === "main" ? "#home" : "/index.html#home"}" aria-label="Home" class="logo-link"><img class="logo" src="/logo.png" alt="Incident Clear logo" width="72" height="46"></a><div><h1>${MODE === "sup" ? "Supervisor Panel" : MODE === "admin" ? "Admin Panel" : "Recognition Board"}</h1><p>${MODE === "sup" ? "Supervisors only" : MODE === "admin" ? "Program lead only" : "Programs, nominations and winners"} <span class="status" id="status">${esc(status)}</span></p></div></div>
   <div class="hdr-actions">${MODE !== "main" ? `<a class="refresh navlink" href="/index.html#month">← Board</a>` : (supOk() ? `<a class="navlink sp" href="/supervisor.html">Supervisor Panel${chatBadge()}</a>` : "")}${MODE === "admin" || !canAdmin() ? "" : `<a class="refresh navlink" href="/admin.html">Admin Panel</a>`}${myOp() ? '<button class="refresh" data-act="profile">Profile</button>' : ""}<button class="refresh" data-act="signout" title="${esc(ME ? ME.email : "")}">Sign out</button>${MONTH_TABS.has(t) ? `<div class="month"><button data-act="mprev" aria-label="Previous month">‹</button><strong>${esc(mLabel(M))}</strong><button data-act="mnext" aria-label="Next month">›</button></div>` : ""}</div></div>
   ${(MODE === "sup" && !supOk()) || (MODE === "admin" && !isAdmin()) ? '<nav class="tabs" aria-label="Programs"></nav>' : `<button class="tabmenu" data-act="tabmenu" aria-expanded="${tabMenu}" aria-controls="prog-tabs"><span>${esc(t === "messages" ? "Messages" : (TABS.find(([k]) => k === t) || TABS[0])[1])}${t !== "chat" && TABS.some(([k]) => k === "chat") ? chatBadge() : ""}</span><span class="tm-ic" aria-hidden="true">${tabMenu ? "✕" : "☰"}</span></button><nav id="prog-tabs" class="tabs${tabMenu ? " open" : ""}" aria-label="Programs">${TABS.map(([k, l]) => `<a href="#${k}"${k === t ? ' aria-current="page"' : ""}>${l}${k === "chat" ? chatBadge() : k === "teamchat" ? ccBadge() : ""}</a>`).join("")}</nav>`}${notifPanel()}</header><div class="chev"></div>
   <main class="band"><div class="wrap">${loadError && S ? `<p class="note">${esc(loadError)}</p>` : ""}${showAdmin && S && !isAdmin() ? `<div class="card" style="max-width:420px;margin-bottom:24px"><form data-form="admin"><label>Admin passcode<input name="code" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" required></label><div class="row" style="margin-top:0"><button class="pri">Unlock admin</button><button type="button" class="ghost" data-act="admin">Cancel</button></div></form></div>` : ""}${body}</div></main>`;
